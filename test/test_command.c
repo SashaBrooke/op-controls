@@ -19,7 +19,7 @@ void setUp(void) {
     };
     gimbal.config.pan_pid_params = default_params;
     gimbal.state.pan_pid_params  = default_params;
-    gimbal.engine.pan_position_controller = pid_setup(default_params, 0.001f, 4096.0f);
+    gimbal.engine.pan_position_controller = pid_setup(default_params, 4096.0f);
     gimbal.state.pan_position = 0.0f;
 
     mock_config_saved = false;
@@ -269,15 +269,15 @@ void test_stream_command_validation_and_toggles(void) {
     cmd.cmd.stream_command.stream_rate_hz = 100;
     cmd.cmd.stream_command.has_global_streaming = true;
     cmd.cmd.stream_command.global_streaming = true;
-    cmd.cmd.stream_command.has_pan_pos_stream = true;
-    cmd.cmd.stream_command.pan_pos_stream = true;
+    cmd.cmd.stream_command.has_pan_axis_stream = true;
+    cmd.cmd.stream_command.pan_axis_stream = true;
     cmd.cmd.stream_command.has_pan_pid_stream = true;
     cmd.cmd.stream_command.pan_pid_stream = true;
     command_dispatch(&cmd, &gimbal, &ack);
 
     TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_STATUS_OK, ack.code);
     TEST_ASSERT_EQUAL_UINT16(100, gimbal.state.stream_rate);
-    TEST_ASSERT_TRUE(gimbal.state.pan_pos_stream);
+    TEST_ASSERT_TRUE(gimbal.state.pan_axis_stream);
     TEST_ASSERT_TRUE(gimbal.state.pan_pid_stream);
 }
 

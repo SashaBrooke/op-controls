@@ -31,7 +31,7 @@ void stream_task(void *pvParameters) {
         xSemaphoreTake(ctx->gimbalMutex, portMAX_DELAY);
         bool streaming       = gimbal->state.streaming;
         uint16_t stream_rate = gimbal->state.stream_rate;
-        bool pan_pos_en      = gimbal->state.pan_pos_stream;
+        bool pan_axis_en      = gimbal->state.pan_axis_stream;
         bool pan_pid_en      = gimbal->state.pan_pid_stream;
         xSemaphoreGive(ctx->gimbalMutex);
 
@@ -48,7 +48,7 @@ void stream_task(void *pvParameters) {
                 : as5600_raw_to_degrees(ctrl_out.pan_setpoint_raw);
 
             // Axis info stream
-            if (pan_pos_en) {
+            if (pan_axis_en) {
                 opcomms_intcomm_MotorDirection dir_enum = (ctrl_out.pan_motor_dir == 0)
                     ? opcomms_intcomm_MotorDirection_MOTOR_DIR_CW
                     : opcomms_intcomm_MotorDirection_MOTOR_DIR_CCW;

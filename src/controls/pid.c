@@ -14,13 +14,9 @@
 #define NO_OUTPUT 0.0f
 
 /* Setup the PID controller */
-pid_controller_t pid_setup(pid_params_t params, float T, float maxMeasurement) {
+pid_controller_t pid_setup(pid_params_t params, float maxMeasurement) {
 
     // Prevent invalid configurations
-    if (T <= 0.0f) {
-        // TODO: queue error packet
-        exit(EXIT_FAILURE);
-    }
     if (maxMeasurement <= 0.0f) {
         // TODO: queue error packet
         exit(EXIT_FAILURE);
@@ -29,7 +25,6 @@ pid_controller_t pid_setup(pid_params_t params, float T, float maxMeasurement) {
     // Initialize the PID structure
     pid_controller_t pid = {
         .params = params,
-        .T = T,
         .proportional = 0.0f,
         .integrator = 0.0f,
         .differentiator = 0.0f,
@@ -44,6 +39,10 @@ pid_controller_t pid_setup(pid_params_t params, float T, float maxMeasurement) {
 
 /* Update tunable PID parameters without resetting runtime state */
 void pid_apply_params(volatile pid_controller_t *pid, const pid_params_t *params) {
+    if (pid == NULL || params == NULL) {
+        return;
+    }
+
     pid->params.Kp        = params->Kp;
     pid->params.Ki        = params->Ki;
     pid->params.Kd        = params->Kd;
@@ -63,6 +62,10 @@ void pid_apply_params(volatile pid_controller_t *pid, const pid_params_t *params
 
 /* Reset PID saved state parameters */
 void pid_reset(volatile pid_controller_t *pid) {
+    if (pid == NULL) {
+        return;
+    }
+
     pid->proportional = 0.0f;
     pid->integrator = 0.0f;
     pid->differentiator = 0.0f;
@@ -73,7 +76,12 @@ void pid_reset(volatile pid_controller_t *pid) {
 
 /* Update the PID controller */
 float pid_update(volatile pid_controller_t *pid, float setpoint, float measurement,
-                 float lowerLimit, float upperLimit) {
+                 float lowerLimit, float upperLimit, float dt) {
+    if (pid == NULL || dt <= 0.0f) {
+        pid->output = NO_OUTPUT;
+        return pid->output;
+    }
+
     // Error signal
     float error;
     rotaryutils_result_e result;
@@ -116,7 +124,7 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
     pid->proportional = params->Kp * error;
 
     // Integral term with anti-windup clamping
-    pid->integrator += 0.5f * params->Ki * pid->T * (error + pid->prevError);
+    pid->integrator += 0.5f * params->Ki * dt * (error + pid->prevError);
 
     if (pid->integrator > params->intLimMax) {
         pid->integrator = params->intLimMax;
@@ -126,8 +134,8 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
 
     // Derivative term (band-limited differentiator)
     pid->differentiator = (-2.0f * params->Kd * (measurement - pid->prevMeasurement)
-                        + (2.0f * params->tau - pid->T) * pid->differentiator)
-                        / (2.0f * params->tau + pid->T);
+                        + (2.0f * params->tau - dt) * pid->differentiator)
+                        / (2.0f * params->tau + dt);
 
     // Compute output
     pid->output = pid->proportional + pid->integrator + pid->differentiator;
@@ -148,6 +156,10 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
 
 /* Normalise controller output to specified range */
 float pid_normalise_output(volatile pid_controller_t *pid, float newMin, float newMax) {
+    if (pid == NULL || newMin >= newMax) {
+        return NO_OUTPUT;
+    }
+
     return ((pid->output - pid->params.outLimMin) / 
         (pid->params.outLimMax - pid->params.outLimMin) * 
         (newMax - newMin) + newMin);

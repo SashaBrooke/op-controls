@@ -10,9 +10,8 @@ const float         GIMBAL_DEFAULT_AXIS_SETPOINT           = GIMBAL_DEFAULT_UNSE
 const float         GIMBAL_DEFAULT_AXIS_SOFT_LIMIT         = GIMBAL_DEFAULT_UNSET_ROM;
 const bool          GIMBAL_DEFAULT_GLOBAL_STREAMING_STATUS = true;
 const uint16_t      GIMBAL_DEFAULT_STREAM_RATE             = 1;    // Hz
-const bool          GIMBAL_DEFAULT_PAN_POS_STREAM          = true;
+const bool          GIMBAL_DEFAULT_PAN_AXIS_STREAM         = true;
 const bool          GIMBAL_DEFAULT_PAN_PID_STREAM          = false;
-const bool          GIMBAL_DEFAULT_PAN_MOTOR_STREAM        = false;
 
 /* Initialize runtime gimbal state */
 void setup_gimbal_state(gimbal_state_t *state) {
@@ -27,7 +26,6 @@ void setup_gimbal_state(gimbal_state_t *state) {
     state->params_version        = 0;
     state->streaming             = GIMBAL_DEFAULT_GLOBAL_STREAMING_STATUS;
     state->stream_rate           = GIMBAL_DEFAULT_STREAM_RATE;
-    state->pan_pos_stream        = GIMBAL_DEFAULT_PAN_POS_STREAM;
+    state->pan_axis_stream       = GIMBAL_DEFAULT_PAN_AXIS_STREAM;
     state->pan_pid_stream        = GIMBAL_DEFAULT_PAN_PID_STREAM;
-    state->pan_motor_stream      = GIMBAL_DEFAULT_PAN_MOTOR_STREAM;
 }

@@ -11,7 +11,6 @@ void setup_gimbal_engine(gimbal_engine_t *engine, gimbal_configuration_t *config
     // Initialize PID controller from saved/default configuration parameters
     engine->pan_position_controller = pid_setup(
         config->pan_pid_params,
-        FREQ2PERIOD(CONTROLS_FREQ),
         (float)AS5600_ANGULAR_RESOLUTION
     );
 

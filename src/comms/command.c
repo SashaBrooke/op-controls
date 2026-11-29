@@ -17,9 +17,8 @@ static void handle_stream_cmd(const opcomms_intcomm_StreamCommand *sc,
         gimbal->state.stream_rate = (uint16_t)sc->stream_rate_hz;
     }
     if (sc->has_global_streaming) gimbal->state.streaming        = sc->global_streaming;
-    if (sc->has_pan_pos_stream)   gimbal->state.pan_pos_stream   = sc->pan_pos_stream;
+    if (sc->has_pan_axis_stream)  gimbal->state.pan_axis_stream  = sc->pan_axis_stream;
     if (sc->has_pan_pid_stream)   gimbal->state.pan_pid_stream   = sc->pan_pid_stream;
-    if (sc->has_pan_motor_stream) gimbal->state.pan_motor_stream = sc->pan_motor_stream;
 }
 
 /* Execute gimbal mode transitions, flash persistence, and state/config reads */

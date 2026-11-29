@@ -28,6 +28,8 @@ void control_task(void *pvParameters) {
     // Track last valid positions in case of encoder errors
     static float last_valid_pan_raw = 0.0f;
 
+    uint64_t prev_time_us = time_us_64();
+
     for (;;) {
         gpio_put(CONTROLS_DEBUG_PIN, 1);
 
@@ -51,13 +53,24 @@ void control_task(void *pvParameters) {
         uint16_t pan_pwm = 0;
         uint8_t pan_dir = 0;
 
+        // Dynamically compute dt based on actual elapsed time
+        uint64_t now_us = time_us_64();
+        float dt = (float)USECS2SECS(now_us - prev_time_us);
+        prev_time_us = now_us;
+
+        // Guard against first-iteration zero dt or long stalls/debugger pauses
+        if (dt <= MIN_CONTROLS_DT || dt > MAX_CONTROLS_DT) {
+            dt = FREQ2PERIOD(CONTROLS_FREQ);
+        }
+
         if (ctrl_in.mode == GIMBAL_MODE_ARMED) {
             float pan_pid_output = pid_update(
                 &gimbal->engine.pan_position_controller,
                 ctrl_in.setpoint_raw,
                 pan_pos_raw,
                 ctrl_in.lower_limit_raw,
-                ctrl_in.upper_limit_raw
+                ctrl_in.upper_limit_raw,
+                dt
             );
             // float pan_pwm_duty_cycle = pid_normalise_output(
             //     &gimbal->engine.pan_position_controller,

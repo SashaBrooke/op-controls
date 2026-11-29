@@ -46,8 +46,6 @@ typedef struct {
 typedef struct {
     pid_params_t params;    /**< Tunable PID gains and limits */
 
-    float T;                /**< Sample time (in seconds) */
-
     float proportional;     /**< Current proportional value */
     float integrator;       /**< Current integrator value */
     float differentiator;   /**< Current differentiator value */
@@ -64,11 +62,10 @@ typedef struct {
  * @brief Initializes a PID controller with specified parameters.
  *
  * @param params Tunable PID gains and clamping limits.
- * @param T Sample time (in seconds).
  * @param maxMeasurement Maximum measurement value (for rotational angular wrapping).
  * @return A `pid_controller_t` structure initialized with the specified parameters.
  */
-pid_controller_t pid_setup(pid_params_t params, float T, float maxMeasurement);
+pid_controller_t pid_setup(pid_params_t params, float maxMeasurement);
 
 /**
  * @brief Updates tunable PID parameters without resetting runtime state.
@@ -93,6 +90,7 @@ void pid_reset(volatile pid_controller_t *pid);
  * @param measurement The current measured value.
  * @param lowerLimit (Optional) To help specify allowed PID output for rotary applications
  * @param upperLimit (Optional) To help specify allowed PID output for rotary applications
+ * @param dt The time difference since the last update (in seconds).
  * @return The computed PID output.
  *
  * This function calculates the new PID output based on the error between 
@@ -100,7 +98,7 @@ void pid_reset(volatile pid_controller_t *pid);
  * differentiator states.
  */
 float pid_update(volatile pid_controller_t *pid, float setpoint, float measurement,
-                 float lowerLimit, float upperLimit);
+                 float lowerLimit, float upperLimit, float dt);
 
 /**
  * @brief Normalizes the PID output to a new specified range.

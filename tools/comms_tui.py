@@ -230,7 +230,7 @@ class CommsTUI:
                         cmd = pb.Command(stream_command=pb.StreamCommand(
                             global_streaming=enable,
                             stream_rate_hz=rate,
-                            pan_pos_stream=enable,
+                            pan_axis_stream=enable,
                             pan_pid_stream=enable,
                         ))
                         self.send_command(cmd)

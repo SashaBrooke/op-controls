@@ -18,10 +18,8 @@
  * @brief Operational modes for the gimbal.
  */
 typedef enum {
-    GIMBAL_MODE_LOWER_LIMIT,
     GIMBAL_MODE_FREE,
     GIMBAL_MODE_ARMED,
-    GIMBAL_MODE_UPPER_LIMIT
 } gimbal_mode_e;
 
 /**
@@ -60,9 +58,8 @@ typedef struct {
     uint16_t stream_rate;
 
     // Individual stream toggles
-    bool pan_pos_stream;
+    bool pan_axis_stream;
     bool pan_pid_stream;
-    bool pan_motor_stream;
 
 } gimbal_state_t;
 
