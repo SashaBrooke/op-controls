@@ -25,6 +25,10 @@ void comm_rx_task(void *pvParameters) {
     size_t rx_idx = 0;
     raw_pb_frame_t raw_pb;
 
+    while (!tud_inited()) {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+
     for (;;) {
         // Sleep at 0% CPU until tud_cdc_rx_cb() notifies us (50ms fallback timeout)
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));

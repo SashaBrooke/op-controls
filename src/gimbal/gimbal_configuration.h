@@ -12,27 +12,26 @@
  */
 typedef struct {
     // Controls gains
-    volatile pid_controller_t pan_position_controller;
+    pid_params_t pan_pid_params;
 } gimbal_configuration_t;
 
+/**
+ * @brief Initializes the gimbal configuration from flash or defaults.
+ *
+ * @param config Pointer to the gimbal configuration structure to initialize.
+ */
 void setup_gimbal_configuration(gimbal_configuration_t *config);
 
 /**
  * @brief Loads the saved gimbal configuration.
  *
- * Retrieves the a saved gimbal configuration from non-volatile memory.
+ * Retrieves the saved gimbal configuration from non-volatile memory.
  *
  * @param config Pointer to the gimbal configuration structure to load into.
  * @return `true` if a configuration was loaded,
  *         `false` if none was found to load.
  */
 bool load_gimbal_configuration(gimbal_configuration_t *config);
-
-/**
- * @brief Displays the saved configuration of the gimbal.
- * @param config Pointer to the gimbal configuration structure to display.
- */
-void display_gimbal_configuration(gimbal_configuration_t *config);
 
 /**
  * @brief Saves the current gimbal configuration.

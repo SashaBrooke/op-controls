@@ -12,7 +12,7 @@
 /* Setup GPIO configuration */
 void setup_gpio() {
     // Configure I2C Communication
-    i2c_init(PAN_I2C_PORT, 400000); // TODO: define speed in constant
+    i2c_init(PAN_I2C_PORT, I2C_SPEED_KHZ);
     gpio_set_function(PAN_I2C_SDA_PIN, GPIO_FUNC_I2C);
     gpio_set_function(PAN_I2C_SCL_PIN, GPIO_FUNC_I2C);
     gpio_pull_up(PAN_I2C_SDA_PIN);
@@ -45,11 +45,19 @@ void setup_gpio() {
     gpio_pull_up(PAN_UPPER_LIMIT_PIN);
 
     // Configure debugging pins
+    gpio_init(CONTROLS_DEBUG_PIN);
+    gpio_set_dir(CONTROLS_DEBUG_PIN, GPIO_OUT);
+    gpio_put(CONTROLS_DEBUG_PIN, 0);  // Default LOW, just be explicit
+
+    gpio_init(USB_DEBUG_PIN);
+    gpio_set_dir(USB_DEBUG_PIN, GPIO_OUT);
+    gpio_put(USB_DEBUG_PIN, 0);  // Default LOW, just be explicit
+
+    gpio_init(COMMS_DEBUG_PIN);
+    gpio_set_dir(COMMS_DEBUG_PIN, GPIO_OUT);
+    gpio_put(COMMS_DEBUG_PIN, 0);  // Default LOW, just be explicit
+
     gpio_init(ERROR_PIN);
     gpio_set_dir(ERROR_PIN, GPIO_OUT);
     gpio_put(ERROR_PIN, 0);  // Default LOW, just be explicit
-
-    gpio_init(TEST_PIN);
-    gpio_set_dir(TEST_PIN, GPIO_OUT);
-    gpio_put(TEST_PIN, 0);  // Default LOW, just be explicit
 }

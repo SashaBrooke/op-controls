@@ -8,9 +8,9 @@ const uint16_t AS5600_ANGULAR_RESOLUTION   = 4096;
 const uint16_t AS5600_RAW_ANGLE_MIN        = 0;
 const uint16_t AS5600_RAW_ANGLE_MAX        = 4095;
 
-uint16_t mock_as5600_raw_angle = 0;
+int32_t mock_as5600_raw_angle = 0;
 
-uint16_t as5600_get_raw_angle(volatile as5600_t *enc) {
+int32_t as5600_get_raw_angle(volatile as5600_t *enc) {
     (void)enc;
     return mock_as5600_raw_angle;
 }

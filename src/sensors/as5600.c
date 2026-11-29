@@ -10,6 +10,7 @@
 #include "hardware/i2c.h"
 
 #include "as5600.h"
+#include "hardware_configuration.h"
 
 // Address
 const uint8_t  AS5600_DEFAULT_I2C_ADDR     = 0x36;
@@ -52,125 +53,94 @@ as5600_t as5600_setup(i2c_inst_t *i2c, uint8_t dir_pin, uint8_t direction) {
 }
 
 /* Check if the encoder is connected (reachable) */
-bool as5600_isConnected(volatile as5600_t *enc) {
-    if (enc == NULL) {
+bool as5600_is_connected(volatile as5600_t *enc) {
+    if (enc == NULL || !enc->initialised) {
         return false;
     }
-    if (enc->initialised) {
-        int result = i2c_write_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, NULL, 0, false);
-        return result >= 0; // If result is >= 0, the device acknowledged the address
-    }
-    return false;
+    uint8_t dummy = 0;
+    int result = i2c_read_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &dummy, 1, false, I2C_TIMEOUT_US);
+    return result == 1;
 }
 
 /* Read the encoder status register */
-uint8_t as5600_read_status(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return 0;
+int16_t as5600_read_status(volatile as5600_t *enc) {
+    if (enc == NULL) return AS5600_ERR_NULL_PTR;
+    if (!enc->initialised) return AS5600_ERR_UNINIT;
+
+    uint8_t statusReg = AS5600_STATUS_REG;
+    uint8_t magnetStatus = 0;
+
+    if (i2c_write_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &statusReg, 1, true, I2C_TIMEOUT_US) != 1) {
+        return AS5600_ERR_I2C_WRITE;
     }
-    if (enc->initialised) {
-        uint8_t statusReg= AS5600_STATUS_REG;
-        uint8_t magnetStatus[1];
-
-        i2c_write_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &statusReg, 1, true);
-        i2c_read_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, magnetStatus, 1, false);
-
-        uint8_t status = magnetStatus[0];
-
-        return status;
+    if (i2c_read_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &magnetStatus, 1, false, I2C_TIMEOUT_US) != 1) {
+        return AS5600_ERR_I2C_READ;
     }
-    return 0;
+    return (int16_t)magnetStatus;
 }
 
 /* Check if the encoder magnet is detected */
 bool as5600_magnet_detected(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return false;
-    }
-    if (enc->initialised) {
-        uint8_t status = as5600_read_status(enc);
-        uint8_t md = (status & AS5600_MAGNET_DETECTED) >> 5;  /**< Magnet Detected (bit 5) */
-        return (md == 1);
-    }
-    return false;
+    int16_t status = as5600_read_status(enc);
+    if (status < 0) return false;
+    return ((status & AS5600_MAGNET_DETECTED) != 0);
 }
 
 /* Check if the encoder magnet is too weak */
 bool as5600_magnet_too_weak(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return false;
-    }
-    if (enc->initialised) {
-        uint8_t status = as5600_read_status(enc);
-        uint8_t ml = (status & AS5600_MAGNET_TOO_WEAK) >> 4;  /**< Magnet Too Weak (bit 4) */
-        return (ml == 1);
-    }
-    return false;
+    int16_t status = as5600_read_status(enc);
+    if (status < 0) return false;
+    return ((status & AS5600_MAGNET_TOO_WEAK) != 0);
 }
 
 /* Check if the encoder magnet is too strong */
 bool as5600_magnet_too_strong(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return false;
-    }
-    if (enc->initialised) {
-        uint8_t status = as5600_read_status(enc);
-        uint8_t mh = (status & AS5600_MAGNET_TOO_STRONG) >> 3;  /**< Magnet Too Strong (bit 3) */
-        return (mh == 1);
-    }
-    return false;
+    int16_t status = as5600_read_status(enc);
+    if (status < 0) return false;
+    return ((status & AS5600_MAGNET_TOO_STRONG) != 0);
 }
 
 /* Check if the encoder magnet is within the optimal range */
 bool as5600_magnet_good(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return false;
-    }
-    if (enc->initialised) {
-        uint8_t status = as5600_read_status(enc);
-        uint8_t md = (status & 0x20) >> 5;  /**< Magnet Detected (bit 5) */
-        uint8_t ml = (status & 0x10) >> 4;  /**< Magnet Too Weak (bit 4) */
-        uint8_t mh = (status & 0x08) >> 3;  /**< Magnet Too Strong (bit 3) */
-        return (md == 1) && (ml == 0) && (mh == 0);
-    }
-    return false;
+    int16_t status = as5600_read_status(enc);
+    if (status < 0) return false;
+    return ((status & AS5600_MAGNET_DETECTED) != 0) &&
+           ((status & AS5600_MAGNET_TOO_WEAK) == 0) &&
+           ((status & AS5600_MAGNET_TOO_STRONG) == 0);
 }
 
 /* Read the encoder AGC register */
-uint8_t as5600_read_agc(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return 0;
+int16_t as5600_read_agc(volatile as5600_t *enc) {
+    if (enc == NULL) return AS5600_ERR_NULL_PTR;
+    if (!enc->initialised) return AS5600_ERR_UNINIT;
+
+    uint8_t agcReg = AS5600_AGC_REG;
+    uint8_t agcValue = 0;
+
+    if (i2c_write_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &agcReg, 1, true, I2C_TIMEOUT_US) != 1) {
+        return AS5600_ERR_I2C_WRITE;
     }
-    if (enc->initialised) {
-        uint8_t agcReg= AS5600_AGC_REG;
-        uint8_t agcValue[1];
-
-        i2c_write_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &agcReg, 1, true);
-        i2c_read_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, agcValue, 1, false);
-
-        uint8_t agc = agcValue[0];
-
-        return agc;
+    if (i2c_read_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &agcValue, 1, false, I2C_TIMEOUT_US) != 1) {
+        return AS5600_ERR_I2C_READ;
     }
-    return 0;
+    return (int16_t)agcValue;
 }
 
 /* Read the encoder raw angle */
-uint16_t as5600_get_raw_angle(volatile as5600_t *enc) {
-    if (enc == NULL) {
-        return 0;
+int32_t as5600_get_raw_angle(volatile as5600_t *enc) {
+    if (enc == NULL) return AS5600_ERR_NULL_PTR;
+    if (!enc->initialised) return AS5600_ERR_UNINIT;
+
+    uint8_t rawAngleReg = AS5600_RAW_ANGLE_REG;
+    uint8_t rawAngle[2] = {0};
+
+    if (i2c_write_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &rawAngleReg, 1, true, I2C_TIMEOUT_US) != 1) {
+        return AS5600_ERR_I2C_WRITE;
     }
-    if (enc->initialised) {
-        uint8_t rawAngleReg = AS5600_RAW_ANGLE_REG;
-        uint8_t rawAngle[2];
-
-        i2c_write_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, &rawAngleReg, 1, true);
-        i2c_read_blocking(enc->i2c, AS5600_DEFAULT_I2C_ADDR, rawAngle, 2, false);
-
-        // Shift the lower 4 bits from the high byte and combine with the 8 bits from the low byte
-        uint16_t combinedRawAngle = ((rawAngle[0] & 0x0F) << 8) | rawAngle[1];
-
-        return combinedRawAngle;
+    if (i2c_read_timeout_us(enc->i2c, AS5600_DEFAULT_I2C_ADDR, rawAngle, 2, false, I2C_TIMEOUT_US) != 2) {
+        return AS5600_ERR_I2C_READ;
     }
-    return 0;
+
+    // Shift the lower 4 bits from the high byte and combine with the 8 bits from the low byte
+    return (int32_t)(((rawAngle[0] & 0x0F) << 8) | rawAngle[1]);
 }

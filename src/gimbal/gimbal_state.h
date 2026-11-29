@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "controls/pid.h"
 
 // Gimbal range of motion (ROM)
 #define GIMBAL_DEFAULT_UNSET_ROM  (-1)
@@ -24,7 +25,7 @@ typedef enum {
 } gimbal_mode_e;
 
 /**
- * @struct gimbal_t
+ * @struct gimbal_state_t
  * @brief Represents the runtime state of the gimbal.
  */
 typedef struct {
@@ -34,7 +35,7 @@ typedef struct {
     // Operational mode
     gimbal_mode_e gimbal_mode;
 
-    // Axis information
+    // Axis information (raw encoder units)
     float pan_position;
     float pan_position_setpoint;
 
@@ -46,9 +47,13 @@ typedef struct {
     uint16_t pan_motor_pwm;
     uint8_t pan_motor_dir;
 
-    // Axis soft limits
+    // Axis soft limits (raw encoder units)
     float pan_lower_limit; // TODO: limit_t struct
     float pan_upper_limit;
+
+    // Active PID parameters
+    pid_params_t pan_pid_params;
+    uint32_t params_version;
 
     // Global stream
     bool streaming;
@@ -61,6 +66,11 @@ typedef struct {
 
 } gimbal_state_t;
 
+/**
+ * @brief Initializes the runtime gimbal state to safe defaults.
+ *
+ * @param state Pointer to the gimbal state structure to initialize.
+ */
 void setup_gimbal_state(gimbal_state_t *state);
 
 #endif // GIMBAL_STATE_H

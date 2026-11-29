@@ -13,24 +13,50 @@
 #include "tasks/stream_task.h"
 #include "tasks/sync_task.h"
 
-static QueueHandle_t rxQueue = NULL;
-static QueueHandle_t txQueue = NULL;
-static SemaphoreHandle_t gimbalMutex = NULL;
+static QueueHandle_t rxQueue            = NULL;
+static QueueHandle_t txQueue            = NULL;
+static QueueHandle_t controlCmdQueue    = NULL;
+static QueueHandle_t controlOutputQueue = NULL;
+static SemaphoreHandle_t gimbalMutex    = NULL;
 
 static task_context_t ctx = {0};
 
+/* Create RTOS queues, synchronization primitives, and tasks */
 void task_manager_init(gimbal_t *gimbal) {
     // Setup RX/TX queues
     rxQueue = xQueueCreate(RX_QUEUE_LEN, sizeof(raw_pb_frame_t));
     txQueue = xQueueCreate(TX_QUEUE_LEN, sizeof(wire_frame_t));
 
+    // Setup single-depth overwrite mailboxes for lock-free Core 0 <-> Core 1 handoff
+    controlCmdQueue    = xQueueCreate(1, sizeof(control_input_t));
+    controlOutputQueue = xQueueCreate(1, sizeof(control_output_t));
+
     gimbalMutex = xSemaphoreCreateMutex();
 
     // Setup task context
-    ctx.rxQueue     = rxQueue;
-    ctx.txQueue     = txQueue;
-    ctx.gimbalMutex = gimbalMutex;
-    ctx.gimbal      = gimbal;
+    ctx.rxQueue            = rxQueue;
+    ctx.txQueue            = txQueue;
+    ctx.controlCmdQueue    = controlCmdQueue;
+    ctx.controlOutputQueue = controlOutputQueue;
+    ctx.gimbalMutex        = gimbalMutex;
+    ctx.gimbal             = gimbal;
+
+    // Setup initial mailbox states before starting tasks
+    control_input_t init_in = {
+        .mode            = gimbal->state.gimbal_mode,
+        .setpoint_raw    = gimbal->state.pan_position_setpoint,
+        .lower_limit_raw = gimbal->state.pan_lower_limit,
+        .upper_limit_raw = gimbal->state.pan_upper_limit,
+        .pan_pid_params  = gimbal->state.pan_pid_params,
+        .params_version  = gimbal->state.params_version,
+    };
+    xQueueOverwrite(controlCmdQueue, &init_in);
+
+    control_output_t init_out = {
+        .pan_position_raw = gimbal->state.pan_position,
+        .pan_setpoint_raw = gimbal->state.pan_position_setpoint,
+    };
+    xQueueOverwrite(controlOutputQueue, &init_out);
 
     // Create tasks/handles
     TaskHandle_t hSyncTask    = NULL;
@@ -41,23 +67,23 @@ void task_manager_init(gimbal_t *gimbal) {
     TaskHandle_t hStreamTask  = NULL;
     TaskHandle_t hTxTask      = NULL;
 
-    // Core 0 to handle real-time control loop
-    xTaskCreate(sync_task,    "sync",     STACK_SIZE_SYNC,     &ctx, PRIORITY_SYNC,     &hSyncTask);
-    xTaskCreate(control_task, "controls", STACK_SIZE_CONTROLS, &ctx, PRIORITY_CONTROLS, &hControlTask);
-
-    vTaskCoreAffinitySet(hSyncTask,    CORE_0_MASK);
-    vTaskCoreAffinitySet(hControlTask, CORE_0_MASK);
-
-    // Core 1 to handle comms
+    // Core 0 to handle comms
     xTaskCreate(usb_task,          "usb",        STACK_SIZE_USB,           NULL, PRIORITY_USB,           &hUsbTask);
     xTaskCreate(comm_rx_task,      "rx-comms",   STACK_SIZE_COMMS_RX,      &ctx, PRIORITY_COMMS_RX,      &hRxTask);
     xTaskCreate(comm_process_task, "comms-proc", STACK_SIZE_COMMS_PROCESS, &ctx, PRIORITY_COMMS_PROCESS, &hProcessTask);
     xTaskCreate(stream_task,       "stream",     STACK_SIZE_STREAM,        &ctx, PRIORITY_STREAM,        &hStreamTask);
     xTaskCreate(comm_tx_task,      "tx-comms",   STACK_SIZE_COMMS_TX,      &ctx, PRIORITY_COMMS_TX,      &hTxTask);
 
-    vTaskCoreAffinitySet(hUsbTask,     CORE_1_MASK);
-    vTaskCoreAffinitySet(hRxTask,      CORE_1_MASK);
-    vTaskCoreAffinitySet(hProcessTask, CORE_1_MASK);
-    vTaskCoreAffinitySet(hStreamTask,  CORE_1_MASK);
-    vTaskCoreAffinitySet(hTxTask,      CORE_1_MASK);
+    vTaskCoreAffinitySet(hUsbTask,     CORE_0_MASK);
+    vTaskCoreAffinitySet(hRxTask,      CORE_0_MASK);
+    vTaskCoreAffinitySet(hProcessTask, CORE_0_MASK);
+    vTaskCoreAffinitySet(hStreamTask,  CORE_0_MASK);
+    vTaskCoreAffinitySet(hTxTask,      CORE_0_MASK);
+
+    // Core 1 to handle real-time control loop
+    xTaskCreate(sync_task,    "sync",     STACK_SIZE_SYNC,     &ctx, PRIORITY_SYNC,     &hSyncTask);
+    xTaskCreate(control_task, "controls", STACK_SIZE_CONTROLS, &ctx, PRIORITY_CONTROLS, &hControlTask);
+
+    vTaskCoreAffinitySet(hSyncTask,    CORE_1_MASK);
+    vTaskCoreAffinitySet(hControlTask, CORE_1_MASK);
 }

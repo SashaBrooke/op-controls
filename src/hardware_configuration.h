@@ -8,6 +8,10 @@
 #ifndef HARDWARE_CONFIGURATION_H
 #define HARDWARE_CONFIGURATION_H
 
+// I2C details
+#define I2C_SPEED_KHZ            400000 // 400 kHz
+#define I2C_TIMEOUT_US           200    // 200 us
+
 // Pan hardware
 #define PAN_I2C_PORT             i2c0
 #define PAN_I2C_SDA_PIN          4
@@ -19,8 +23,10 @@
 #define PAN_UPPER_LIMIT_PIN      16
 
 // Debug hardware
+#define CONTROLS_DEBUG_PIN       18
+#define USB_DEBUG_PIN            19
+#define COMMS_DEBUG_PIN          20
 #define ERROR_PIN                21
-#define TEST_PIN                 22
 
 // PWM settings
 #define PWM_TOP_REG              100

@@ -13,8 +13,8 @@ void sync_task(void *pvParameters) {
 
     for (;;) {
         // Very short pulse on test pin - used to sync oscilloscope
-        gpio_put(TEST_PIN, 1);
-        gpio_put(TEST_PIN, 0);
+        gpio_put(CONTROLS_DEBUG_PIN, 1);
+        gpio_put(CONTROLS_DEBUG_PIN, 0);
 
         vTaskDelayUntil(&last, pdMS_TO_TICKS(SECS2MSECS(FREQ2PERIOD(CONTROLS_FREQ))));
     }

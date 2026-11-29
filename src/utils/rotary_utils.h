@@ -6,6 +6,7 @@
 #ifndef ROTARY_UTILS_H
 #define ROTARY_UTILS_H
 
+#define MIN_DEGREES 0.0f
 #define MAX_DEGREES 360.0f
 
 /**

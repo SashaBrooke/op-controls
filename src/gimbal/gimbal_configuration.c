@@ -20,33 +20,22 @@
 
 static gimbal_configuration_t gc; // Define a config at a constant location in memory for flash programming
 
+/* Setup gimbal configuration from flash or fallback defaults */
 void setup_gimbal_configuration(gimbal_configuration_t *config) {
     bool loadedPrevConfig = load_gimbal_configuration(config);
 
-    if (loadedPrevConfig) {
-        // Setup controllers using saved values
-        config->pan_position_controller = pid_setup(
-            config->pan_position_controller.Kp,
-            config->pan_position_controller.Ki,
-            config->pan_position_controller.Kd,
-            config->pan_position_controller.tau,
-            config->pan_position_controller.outLimMin,
-            config->pan_position_controller.outLimMax,
-            config->pan_position_controller.intLimMin,
-            config->pan_position_controller.intLimMax,
-            FREQ2PERIOD(CONTROLS_FREQ),
-            (float)AS5600_ANGULAR_RESOLUTION
-        );
-    } else {
+    if (!loadedPrevConfig) {
         // Setup using default values
-        config->pan_position_controller = pid_setup(
-            0.0f, 0.0f, 0.0f,
-            0.0f,
-            -100.0f, 100.0f,
-            0.0f, 0.0f,
-            FREQ2PERIOD(CONTROLS_FREQ),
-            (float)AS5600_ANGULAR_RESOLUTION
-        );
+        config->pan_pid_params = (pid_params_t){
+            .Kp        = 0.0f,
+            .Ki        = 0.0f,
+            .Kd        = 0.0f,
+            .tau       = 0.0f,
+            .outLimMin = -100.0f,
+            .outLimMax = 100.0f,
+            .intLimMin = 0.0f,
+            .intLimMax = 0.0f
+        };
     }
 }
 

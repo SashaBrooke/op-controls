@@ -14,32 +14,21 @@
 #define NO_OUTPUT 0.0f
 
 /* Setup the PID controller */
-pid_controller_t pid_setup(float Kp, float Ki, float Kd, float tau,
-    float outLimMin, float outLimMax, float intLimMin,
-    float intLimMax, float T, float maxMeasurement) {
+pid_controller_t pid_setup(pid_params_t params, float T, float maxMeasurement) {
 
     // Prevent invalid configurations
     if (T <= 0.0f) {
-        // fprintf(stderr, "Error: Sampling time T must be greater than zero.\n");
         // TODO: queue error packet
         exit(EXIT_FAILURE);
     }
     if (maxMeasurement <= 0.0f) {
-        // fprintf(stderr, "Error: Maximum measurement must be greater than zero.\n");
         // TODO: queue error packet
         exit(EXIT_FAILURE);
     }
 
     // Initialize the PID structure
     pid_controller_t pid = {
-        .Kp = Kp,
-        .Ki = Ki,
-        .Kd = Kd,
-        .tau = tau,
-        .outLimMin = outLimMin,
-        .outLimMax = outLimMax,
-        .intLimMin = intLimMin,
-        .intLimMax = intLimMax,
+        .params = params,
         .T = T,
         .proportional = 0.0f,
         .integrator = 0.0f,
@@ -51,6 +40,25 @@ pid_controller_t pid_setup(float Kp, float Ki, float Kd, float tau,
     };
 
     return pid;
+}
+
+/* Update tunable PID parameters without resetting runtime state */
+void pid_apply_params(volatile pid_controller_t *pid, const pid_params_t *params) {
+    pid->params.Kp        = params->Kp;
+    pid->params.Ki        = params->Ki;
+    pid->params.Kd        = params->Kd;
+    pid->params.tau       = params->tau;
+    pid->params.outLimMin = params->outLimMin;
+    pid->params.outLimMax = params->outLimMax;
+    pid->params.intLimMin = params->intLimMin;
+    pid->params.intLimMax = params->intLimMax;
+
+    // Re-clamp existing integrator to new bounds
+    if (pid->integrator > pid->params.intLimMax) {
+        pid->integrator = pid->params.intLimMax;
+    } else if (pid->integrator < pid->params.intLimMin) {
+        pid->integrator = pid->params.intLimMin;
+    }
 }
 
 /* Reset PID saved state parameters */
@@ -82,10 +90,14 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
             calculate_rotary_error(&toUpper, measurement, upperLimit, pid->maxMeasurement);
 
             // Return max output towards nearest limit
-            float closest = fminf(fabs(toLower), fabs(toUpper));
-            float dirToClosestLimit = fabs(toLower) == closest ? toLower / closest : toUpper / closest;
+            float closest = fminf(fabsf(toLower), fabsf(toUpper));
 
-            pid->output = pid->outLimMax * dirToClosestLimit; // Can lower this to reduce instability near limits
+            // NOTE: Potential divide by zero below if measurement is exactly at a
+            // limit, but this should never happen because it would be considered in
+            // limits rather than in the unallowed region.
+            float dirToClosestLimit = fabsf(toLower) == closest ? toLower / closest : toUpper / closest;
+
+            pid->output = pid->params.outLimMax * dirToClosestLimit; // Can lower this to reduce instability near limits
             return pid->output;
         }
 
@@ -98,31 +110,33 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
         return pid->output;
     }
 
+    const volatile pid_params_t *params = &pid->params;
+
     // Proportional term
-    pid->proportional = pid->Kp * error;
+    pid->proportional = params->Kp * error;
 
     // Integral term with anti-windup clamping
-    pid->integrator += 0.5f * pid->Ki * pid->T * (error + pid->prevError);
+    pid->integrator += 0.5f * params->Ki * pid->T * (error + pid->prevError);
 
-    if (pid->integrator > pid->intLimMax) {
-        pid->integrator = pid->intLimMax;
-    } else if (pid->integrator < pid->intLimMin) {
-        pid->integrator = pid->intLimMin;
+    if (pid->integrator > params->intLimMax) {
+        pid->integrator = params->intLimMax;
+    } else if (pid->integrator < params->intLimMin) {
+        pid->integrator = params->intLimMin;
     }
 
     // Derivative term (band-limited differentiator)
-    pid->differentiator = -(2.0f * pid->Kd * (measurement - pid->prevMeasurement)
-                        + (2.0f * pid->tau - pid->T) * pid->differentiator)
-                        / (2.0f * pid->tau + pid->T);
+    pid->differentiator = (-2.0f * params->Kd * (measurement - pid->prevMeasurement)
+                        + (2.0f * params->tau - pid->T) * pid->differentiator)
+                        / (2.0f * params->tau + pid->T);
 
     // Compute output
     pid->output = pid->proportional + pid->integrator + pid->differentiator;
 
     // Clamp output
-    if (pid->output > pid->outLimMax) {
-        pid->output = pid->outLimMax;
-    } else if (pid->output < pid->outLimMin) {
-        pid->output = pid->outLimMin;
+    if (pid->output > params->outLimMax) {
+        pid->output = params->outLimMax;
+    } else if (pid->output < params->outLimMin) {
+        pid->output = params->outLimMin;
     }
 
     // Save state for next update
@@ -134,7 +148,7 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
 
 /* Normalise controller output to specified range */
 float pid_normalise_output(volatile pid_controller_t *pid, float newMin, float newMax) {
-    return ((pid->output - pid->outLimMin) / 
-        (pid->outLimMax - pid->outLimMin) * 
+    return ((pid->output - pid->params.outLimMin) / 
+        (pid->params.outLimMax - pid->params.outLimMin) * 
         (newMax - newMin) + newMin);
 }

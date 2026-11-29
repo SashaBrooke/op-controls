@@ -62,8 +62,6 @@ int main() {
 
     setup_gpio();
 
-    tusb_init();
-
     // Setup gimbal instance
     setup_gimbal(&gimbal);
 

@@ -31,6 +31,9 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
 
     set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+    # Ensure TINYUSB_OPT_OS is setup to FreeRTOS for correct TinyUSB operation
+    set(TINYUSB_OPT_OS OPT_OS_FREERTOS CACHE STRING "TinyUSB OS abstraction" FORCE)
+
     # Initialize the Pico SDK
     pico_sdk_init()
 

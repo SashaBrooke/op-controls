@@ -14,6 +14,7 @@ const bool          GIMBAL_DEFAULT_PAN_POS_STREAM          = true;
 const bool          GIMBAL_DEFAULT_PAN_PID_STREAM          = false;
 const bool          GIMBAL_DEFAULT_PAN_MOTOR_STREAM        = false;
 
+/* Initialize runtime gimbal state */
 void setup_gimbal_state(gimbal_state_t *state) {
     state->saved_configuration   = GIMBAL_DEFAULT_SAVED_CONFIG_FLAG;
     state->gimbal_mode           = GIMBAL_DEFAULT_SAFE_MODE;
@@ -23,6 +24,7 @@ void setup_gimbal_state(gimbal_state_t *state) {
     state->pan_motor_dir         = GIMBAL_DEFAULT_MOTOR_DIR;
     state->pan_lower_limit       = GIMBAL_DEFAULT_AXIS_SOFT_LIMIT;
     state->pan_upper_limit       = GIMBAL_DEFAULT_AXIS_SOFT_LIMIT;
+    state->params_version        = 0;
     state->streaming             = GIMBAL_DEFAULT_GLOBAL_STREAMING_STATUS;
     state->stream_rate           = GIMBAL_DEFAULT_STREAM_RATE;
     state->pan_pos_stream        = GIMBAL_DEFAULT_PAN_POS_STREAM;

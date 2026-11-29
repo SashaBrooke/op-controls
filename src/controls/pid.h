@@ -19,11 +19,8 @@
 #define PID_H
 
 /**
- * @struct pid_controller_t
- * @brief Structure representing a PID controller.
- *
- * This structure stores all parameters and internal states for a 
- * Proportional-Integral-Derivative (PID) controller.
+ * @struct pid_params_t
+ * @brief Tunable gains and clamp limits for a PID controller.
  */
 typedef struct {
     float Kp;               /**< Proportional gain */
@@ -37,6 +34,17 @@ typedef struct {
 
     float intLimMin;        /**< Minimum integrator limit */
     float intLimMax;        /**< Maximum integrator limit */
+} pid_params_t;
+
+/**
+ * @struct pid_controller_t
+ * @brief Structure representing a PID controller.
+ *
+ * This structure stores all parameters and internal states for a 
+ * Proportional-Integral-Derivative (PID) controller.
+ */
+typedef struct {
+    pid_params_t params;    /**< Tunable PID gains and limits */
 
     float T;                /**< Sample time (in seconds) */
 
@@ -55,21 +63,20 @@ typedef struct {
 /**
  * @brief Initializes a PID controller with specified parameters.
  *
- * @param Kp Proportional gain.
- * @param Ki Integral gain.
- * @param Kd Derivative gain.
- * @param tau Low pass filter coefficient for derivative term.
- * @param outLimMin Minimum output limit.
- * @param outLimMax Maximum output limit.
- * @param intLimMin Minimum integrator limit.
- * @param intLimMax Maximum integrator limit.
+ * @param params Tunable PID gains and clamping limits.
  * @param T Sample time (in seconds).
  * @param maxMeasurement Maximum measurement value (for rotational angular wrapping).
  * @return A `pid_controller_t` structure initialized with the specified parameters.
  */
-pid_controller_t pid_setup(float Kp, float Ki, float Kd, float tau, float outLimMin,
-                float outLimMax, float intLimMin, float intLimMax, 
-                float T, float maxMeasurement);
+pid_controller_t pid_setup(pid_params_t params, float T, float maxMeasurement);
+
+/**
+ * @brief Updates tunable PID parameters without resetting runtime state.
+ *
+ * @param pid Pointer to the PID controller structure.
+ * @param params Pointer to the new PID parameters to apply.
+ */
+void pid_apply_params(volatile pid_controller_t *pid, const pid_params_t *params);
 
 /**
  * @brief Resets PID saved state parameters to their defaults (0).
