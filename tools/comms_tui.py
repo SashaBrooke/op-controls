@@ -61,15 +61,14 @@ def cobs_decode(data: bytes) -> bytes:
 def frame_packet(pkt: pb.IntcommPacket) -> bytes:
     payload = pkt.SerializeToString()
     crc = crc16_ccitt(payload)
-    # Note: '<H' is little-endian; change to '>H' if packet.c packs CRC big-endian
-    raw = payload + struct.pack("<H", crc)
+    raw = payload + struct.pack(">H", crc)
     return cobs_encode(raw) + b"\x00"
 
 def unframe_packet(frame: bytes) -> pb.IntcommPacket:
     raw = cobs_decode(frame)
     if len(raw) < 3:
         raise ValueError("Frame too short")
-    payload, rx_crc = raw[:-2], struct.unpack("<H", raw[-2:])[0]
+    payload, rx_crc = raw[:-2], struct.unpack(">H", raw[-2:])[0]
     calc_crc = crc16_ccitt(payload)
     if rx_crc != calc_crc:
         raise ValueError(f"CRC mismatch: rx=0x{rx_crc:04X} calc=0x{calc_crc:04X}")
@@ -166,7 +165,7 @@ class CommsTUI:
                     p = st.pid_info
                     self.stream_counts["pid"] += 1
                     self.latest_pid = (
-                        f"Setpt={p.setpoint:6.1f} Meas={p.measurement:6.1f} | "
+                        f"Setpt={p.setpoint:6.1f} Meas={p.measured:6.1f} | "
                         f"P={p.p_term:6.2f} I={p.i_term:6.2f} D={p.d_term:6.2f} | Out={p.output:6.2f}"
                     )
 
@@ -209,27 +208,34 @@ class CommsTUI:
             elif ch == ord("5"):
                 self.send_command(pb.Command(system_action=pb.ACTION_CONFIG_SAVE))
             elif ch == ord("6"):
-                val = self.prompt_input(stdscr, "Pan Setpoint (0-4095): ")
+                val = self.prompt_input(stdscr, "Pan Setpoint (0-360 deg): ")
                 if val:
                     try:
-                        cmd = pb.Command(setpoint_command=pb.SetpointCommand(
-                            axis=pb.AXIS_PAN, setpoint=float(val)))
+                        sp = float(val)
+                        cmd = pb.Command(
+                            setpoint_command=pb.SetpointCommand(
+                                axis=pb.AXIS_PAN, setpoint=sp
+                            )
+                        )
                         self.send_command(cmd)
                     except ValueError:
-                        self.log("Invalid float value")
+                        self.log("Invalid setpoint float")
             elif ch == ord("7"):
                 val = self.prompt_input(stdscr, "Stream [on/off] & Rate Hz (e.g. 'on 50' or 'off'): ")
                 if val:
-                    parts = val.split()
-                    enable = parts[0].lower() in ("on", "1", "true")
-                    rate = int(parts[1]) if len(parts) > 1 else 20
-                    cmd = pb.Command(stream_command=pb.StreamCommand(
-                        global_streaming=enable,
-                        stream_rate_hz=rate,
-                        pan_pos_stream=enable,
-                        pan_pid_stream=enable,
-                    ))
-                    self.send_command(cmd)
+                    try:
+                        parts = val.split()
+                        enable = parts[0].lower() in ("on", "1", "true")
+                        rate = int(parts[1]) if len(parts) > 1 else 20
+                        cmd = pb.Command(stream_command=pb.StreamCommand(
+                            global_streaming=enable,
+                            stream_rate_hz=rate,
+                            pan_pos_stream=enable,
+                            pan_pid_stream=enable,
+                        ))
+                        self.send_command(cmd)
+                    except ValueError:
+                        self.log("Invalid stream rate integer")
             elif ch == ord("8"):
                 val = self.prompt_input(stdscr, "Set Pan PID 'Kp Ki Kd' (e.g. '2.5 0.1 0.05'): ")
                 if val:
