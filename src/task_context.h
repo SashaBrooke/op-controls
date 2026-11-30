@@ -11,6 +11,7 @@
 #include "semphr.h"
 
 #include "gimbal/gimbal.h"
+#include "tasks/health_manager_task.h"
 
 /**
  * @struct control_input_t
@@ -43,6 +44,8 @@ typedef struct {
     float pan_i_term;        /**< Current PID integral term */
     float pan_d_term;        /**< Current PID derivative term */
     float pan_pid_output;    /**< Current clamped PID controller output */
+
+    bool limit_fault;    /**< True if a hardware limit switch has been tripped */
 } control_output_t;
 
 /**
@@ -50,12 +53,13 @@ typedef struct {
  * @brief Shared handles and state pointer passed to FreeRTOS tasks.
  */
 typedef struct {
+    gimbal_t         *gimbal;              /**< Pointer to the global gimbal instance */
+    SemaphoreHandle_t gimbalMutex;         /**< Mutex protecting gimbal state */
     QueueHandle_t     rxQueue;             /**< Incoming messages */
     QueueHandle_t     txQueue;             /**< Outgoing messages */
     QueueHandle_t     controlCmdQueue;     /**< Length-1 overwrite mailbox */
     QueueHandle_t     controlOutputQueue;  /**< Length-1 overwrite mailbox */
-    SemaphoreHandle_t gimbalMutex;         /**< Mutex protecting gimbal state */
-    gimbal_t         *gimbal;              /**< Pointer to the global gimbal instance */
+    QueueHandle_t     faultQueue;          /**< Queue for system/module fault events */
 } task_context_t;
 
 #endif // TASK_CONTEXT_H

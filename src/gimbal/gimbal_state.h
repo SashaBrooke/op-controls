@@ -19,6 +19,7 @@
  */
 typedef enum {
     GIMBAL_MODE_FREE,
+    GIMBAL_MODE_HOMING,
     GIMBAL_MODE_ARMED,
 } gimbal_mode_e;
 

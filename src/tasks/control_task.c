@@ -21,14 +21,18 @@ void control_task(void *pvParameters) {
     task_context_t *ctx = (task_context_t *)pvParameters;
     gimbal_t *gimbal = ctx->gimbal;
 
+    // Timing trackers
     TickType_t last = xTaskGetTickCount();
+    uint64_t prev_time_us = time_us_64();
+
     control_input_t ctrl_in = {0};
     uint32_t applied_params_version = 0;
 
     // Track last valid positions in case of encoder errors
     static float last_valid_pan_raw = 0.0f;
 
-    uint64_t prev_time_us = time_us_64();
+    // Faults
+    bool limit_fault_latched = false;
 
     for (;;) {
         gpio_put(CONTROLS_DEBUG_PIN, 1);
@@ -36,6 +40,12 @@ void control_task(void *pvParameters) {
         // Fetch latest control inputs from Core 0 without blocking
         xQueuePeek(ctx->controlCmdQueue, &ctrl_in, 0);
 
+        // Clear the local fault latch once Core 0 has transitioned the gimbal to FREE
+        if (ctrl_in.mode == GIMBAL_MODE_FREE) {
+            limit_fault_latched = false;
+        }
+
+        // Apply new PID parameters if they have changed
         if (ctrl_in.params_version != applied_params_version) {
             pid_apply_params(&gimbal->engine.pan_position_controller, &ctrl_in.pan_pid_params);
             applied_params_version = ctrl_in.params_version;
@@ -46,7 +56,7 @@ void control_task(void *pvParameters) {
         if (pan_raw_angle >= 0) {
             last_valid_pan_raw = (float)pan_raw_angle;
         } else {
-            // TODO: queue error packet and optionally disarm gimbal if encoder fails
+            // TODO: Queue error packet and optionally disarm gimbal if encoder fails
         }
         float pan_pos_raw = last_valid_pan_raw;
 
@@ -63,7 +73,34 @@ void control_task(void *pvParameters) {
             dt = FREQ2PERIOD(CONTROLS_FREQ);
         }
 
-        if (ctrl_in.mode == GIMBAL_MODE_ARMED) {
+        bool at_pan_lower_limit = !gpio_get(PAN_LOWER_LIMIT_PIN);
+        bool at_pan_upper_limit = !gpio_get(PAN_UPPER_LIMIT_PIN);
+        bool limit_triggered    = at_pan_lower_limit || at_pan_upper_limit; // OR tilt limits (when added)
+
+        // If a limit switch trips outside of homing, latch fault so we can disarm output
+        if (limit_triggered && ctrl_in.mode != GIMBAL_MODE_HOMING) {
+            if (!limit_fault_latched) {
+                limit_fault_latched = true;
+
+                // Report the fault to the health manager
+                fault_event_t evt = {
+                    .timestamp_us    = now_us,
+                    .source          = FAULT_SOURCE_CONTROL,
+                    .code            = at_pan_lower_limit // TODO: Extend to include tilt limits when added
+                                    ? FAULT_CODE_PAN_LOWER_LIMIT_TRIPPED
+                                    : FAULT_CODE_PAN_UPPER_LIMIT_TRIPPED,
+                    .severity        = FAULT_SEVERITY_CRITICAL,
+                    .requires_disarm = true,
+                    .measured_raw    = pan_pos_raw,
+                    .setpoint_raw    = ctrl_in.setpoint_raw,
+                    .detail_code     = (at_pan_lower_limit ? (1 << 0) : 0) |
+                                    (at_pan_upper_limit ? (1 << 1) : 0),
+                };
+                xQueueSend(ctx->faultQueue, &evt, 0);
+            }
+        }
+
+        if (ctrl_in.mode == GIMBAL_MODE_ARMED && !limit_fault_latched) {
             float pan_pid_output = pid_update(
                 &gimbal->engine.pan_position_controller,
                 ctrl_in.setpoint_raw,
@@ -83,7 +120,11 @@ void control_task(void *pvParameters) {
 
             gpio_put(PAN_MOTOR_DIR_PIN, pan_dir);
             pwm_set_gpio_level(PAN_PWM_PIN, pan_pwm);
-        } else if (ctrl_in.mode == GIMBAL_MODE_FREE) {
+        } else if (ctrl_in.mode == GIMBAL_MODE_HOMING) {
+            // TODO: Implement homing logic
+        } else {
+            // If in GIMBAL_MODE_FREE or limit fault latched, disarm the motor output
+            // and reset the PID controller
             pid_reset(&gimbal->engine.pan_position_controller);
             gpio_put(PAN_MOTOR_DIR_PIN, 0);     // Default dir
             pwm_set_gpio_level(PAN_PWM_PIN, 0); // Default pwm
@@ -99,6 +140,7 @@ void control_task(void *pvParameters) {
             .pan_i_term       = gimbal->engine.pan_position_controller.integrator,
             .pan_d_term       = gimbal->engine.pan_position_controller.differentiator,
             .pan_pid_output   = gimbal->engine.pan_position_controller.output,
+            .limit_fault      = limit_fault_latched,
         };
         xQueueOverwrite(ctx->controlOutputQueue, &ctrl_out);
 

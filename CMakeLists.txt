@@ -68,6 +68,7 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         ${FW_SOURCE_DIR}/tasks/comm_rx_task.c
         ${FW_SOURCE_DIR}/tasks/comm_tx_task.c
         ${FW_SOURCE_DIR}/tasks/control_task.c
+        ${FW_SOURCE_DIR}/tasks/health_manager_task.c
         ${FW_SOURCE_DIR}/tasks/stream_task.c
         ${FW_SOURCE_DIR}/tasks/sync_task.c
         ${FW_SOURCE_DIR}/tasks/usb_task.c

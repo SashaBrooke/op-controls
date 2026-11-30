@@ -7,17 +7,19 @@
 #include "comms/packet.h"
 #include "tasks/usb_task.h"
 #include "tasks/control_task.h"
+#include "tasks/health_manager_task.h"
 #include "tasks/comm_rx_task.h"
 #include "tasks/comm_process_task.h"
 #include "tasks/comm_tx_task.h"
 #include "tasks/stream_task.h"
 #include "tasks/sync_task.h"
 
+static SemaphoreHandle_t gimbalMutex    = NULL;
 static QueueHandle_t rxQueue            = NULL;
 static QueueHandle_t txQueue            = NULL;
 static QueueHandle_t controlCmdQueue    = NULL;
 static QueueHandle_t controlOutputQueue = NULL;
-static SemaphoreHandle_t gimbalMutex    = NULL;
+static QueueHandle_t faultQueue         = NULL;
 
 static task_context_t ctx = {0};
 
@@ -31,15 +33,19 @@ void task_manager_init(gimbal_t *gimbal) {
     controlCmdQueue    = xQueueCreate(1, sizeof(control_input_t));
     controlOutputQueue = xQueueCreate(1, sizeof(control_output_t));
 
+    // Setup fault event queue for health manager task
+    faultQueue = xQueueCreate(FAULT_QUEUE_LEN, sizeof(fault_event_t));
+
     gimbalMutex = xSemaphoreCreateMutex();
 
     // Setup task context
+    ctx.gimbal             = gimbal;
+    ctx.gimbalMutex        = gimbalMutex;
     ctx.rxQueue            = rxQueue;
     ctx.txQueue            = txQueue;
     ctx.controlCmdQueue    = controlCmdQueue;
     ctx.controlOutputQueue = controlOutputQueue;
-    ctx.gimbalMutex        = gimbalMutex;
-    ctx.gimbal             = gimbal;
+    ctx.faultQueue         = faultQueue;
 
     // Setup initial mailbox states before starting tasks
     control_input_t init_in = {
@@ -59,26 +65,29 @@ void task_manager_init(gimbal_t *gimbal) {
     xQueueOverwrite(controlOutputQueue, &init_out);
 
     // Create tasks/handles
-    TaskHandle_t hSyncTask    = NULL;
-    TaskHandle_t hControlTask = NULL;
-    TaskHandle_t hUsbTask     = NULL;
-    TaskHandle_t hRxTask      = NULL;
-    TaskHandle_t hProcessTask = NULL;
-    TaskHandle_t hStreamTask  = NULL;
-    TaskHandle_t hTxTask      = NULL;
+    TaskHandle_t hSyncTask      = NULL;
+    TaskHandle_t hControlTask   = NULL;
+    TaskHandle_t hHealthManTask = NULL;
+    TaskHandle_t hUsbTask       = NULL;
+    TaskHandle_t hRxTask        = NULL;
+    TaskHandle_t hProcessTask   = NULL;
+    TaskHandle_t hStreamTask    = NULL;
+    TaskHandle_t hTxTask        = NULL;
 
     // Core 0 to handle comms
-    xTaskCreate(usb_task,          "usb",        STACK_SIZE_USB,           NULL, PRIORITY_USB,           &hUsbTask);
-    xTaskCreate(comm_rx_task,      "rx-comms",   STACK_SIZE_COMMS_RX,      &ctx, PRIORITY_COMMS_RX,      &hRxTask);
-    xTaskCreate(comm_process_task, "comms-proc", STACK_SIZE_COMMS_PROCESS, &ctx, PRIORITY_COMMS_PROCESS, &hProcessTask);
-    xTaskCreate(stream_task,       "stream",     STACK_SIZE_STREAM,        &ctx, PRIORITY_STREAM,        &hStreamTask);
-    xTaskCreate(comm_tx_task,      "tx-comms",   STACK_SIZE_COMMS_TX,      &ctx, PRIORITY_COMMS_TX,      &hTxTask);
+    xTaskCreate(usb_task,            "usb",        STACK_SIZE_USB,            NULL, PRIORITY_USB,            &hUsbTask);
+    xTaskCreate(comm_rx_task,        "rx-comms",   STACK_SIZE_COMMS_RX,       &ctx, PRIORITY_COMMS_RX,       &hRxTask);
+    xTaskCreate(comm_process_task,   "comms-proc", STACK_SIZE_COMMS_PROCESS,  &ctx, PRIORITY_COMMS_PROCESS,  &hProcessTask);
+    xTaskCreate(health_manager_task, "health",     STACK_SIZE_HEALTH_MANAGER, &ctx, PRIORITY_HEALTH_MANAGER, &hHealthManTask);
+    xTaskCreate(stream_task,         "stream",     STACK_SIZE_STREAM,         &ctx, PRIORITY_STREAM,         &hStreamTask);
+    xTaskCreate(comm_tx_task,        "tx-comms",   STACK_SIZE_COMMS_TX,       &ctx, PRIORITY_COMMS_TX,       &hTxTask);
 
-    vTaskCoreAffinitySet(hUsbTask,     CORE_0_MASK);
-    vTaskCoreAffinitySet(hRxTask,      CORE_0_MASK);
-    vTaskCoreAffinitySet(hProcessTask, CORE_0_MASK);
-    vTaskCoreAffinitySet(hStreamTask,  CORE_0_MASK);
-    vTaskCoreAffinitySet(hTxTask,      CORE_0_MASK);
+    vTaskCoreAffinitySet(hUsbTask,       CORE_0_MASK);
+    vTaskCoreAffinitySet(hRxTask,        CORE_0_MASK);
+    vTaskCoreAffinitySet(hProcessTask,   CORE_0_MASK);
+    vTaskCoreAffinitySet(hHealthManTask, CORE_0_MASK);
+    vTaskCoreAffinitySet(hStreamTask,    CORE_0_MASK);
+    vTaskCoreAffinitySet(hTxTask,        CORE_0_MASK);
 
     // Core 1 to handle real-time control loop
     xTaskCreate(sync_task,    "sync",     STACK_SIZE_SYNC,     &ctx, PRIORITY_SYNC,     &hSyncTask);

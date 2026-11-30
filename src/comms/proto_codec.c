@@ -34,6 +34,7 @@ bool proto_encode_ack(const opcomms_intcomm_Ack *ack, wire_frame_t *out_wire) {
     return encode_packet_to_wire(&pkt, out_wire);
 }
 
+// TODO: Move this into some `stream.c` file (similar to `command.c`)
 bool proto_encode_axis_stream(opcomms_intcomm_Axis axis, float angle_deg,
                               opcomms_intcomm_MotorDirection dir, uint32_t pwm,
                               wire_frame_t *out_wire) {
@@ -50,6 +51,7 @@ bool proto_encode_axis_stream(opcomms_intcomm_Axis axis, float angle_deg,
     return encode_packet_to_wire(&pkt, out_wire);
 }
 
+// TODO: Move this into some `stream.c` file (similar to `command.c`)
 bool proto_encode_pid_stream(opcomms_intcomm_Axis axis, float setpoint, float measured,
                              float p_term, float i_term, float d_term, float output,
                              wire_frame_t *out_wire) {
