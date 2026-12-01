@@ -77,8 +77,8 @@ void control_task(void *pvParameters) {
         bool at_pan_upper_limit = !gpio_get(PAN_UPPER_LIMIT_PIN);
         bool limit_triggered    = at_pan_lower_limit || at_pan_upper_limit; // OR tilt limits (when added)
 
-        // If a limit switch trips outside of homing, latch fault so we can disarm output
-        if (limit_triggered && ctrl_in.mode != GIMBAL_MODE_HOMING) {
+        // If a limit switch trips when armed, latch fault so we can disarm output
+        if (limit_triggered && ctrl_in.mode == GIMBAL_MODE_ARMED) {
             if (!limit_fault_latched) {
                 limit_fault_latched = true;
 
