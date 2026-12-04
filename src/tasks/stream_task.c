@@ -9,6 +9,7 @@
 #include "tasks/stream_task.h"
 #include "gimbal/gimbal.h"
 #include "sensors/as5600.h"
+#include "controls/control_types.h"
 #include "task_context.h"
 #include "hardware_configuration.h"
 #include "software_configuration.h"
@@ -31,7 +32,7 @@ void stream_task(void *pvParameters) {
         xSemaphoreTake(ctx->gimbalMutex, portMAX_DELAY);
         bool streaming       = gimbal->state.streaming;
         uint16_t stream_rate = gimbal->state.stream_rate;
-        bool pan_axis_en      = gimbal->state.pan_axis_stream;
+        bool pan_axis_en     = gimbal->state.pan_axis_stream;
         bool pan_pid_en      = gimbal->state.pan_pid_stream;
         xSemaphoreGive(ctx->gimbalMutex);
 
@@ -41,20 +42,21 @@ void stream_task(void *pvParameters) {
 
             // Peek latest control outputs without locking Core 1
             xQueuePeek(ctx->controlOutputQueue, &ctrl_out, 0);
+            const axis_control_output_t *pan_out = &ctrl_out.axes[GIMBAL_AXIS_PAN];
 
-            float pan_pos_deg = as5600_raw_to_degrees(ctrl_out.pan_position_raw);
-            float pan_setpoint_deg = (ctrl_out.pan_setpoint_raw == GIMBAL_DEFAULT_UNSET_ROM)
+            float pan_pos_deg = as5600_raw_to_degrees(pan_out->measured_raw);
+            float pan_setpoint_deg = (pan_out->setpoint_raw == GIMBAL_DEFAULT_UNSET_ROM)
                 ? (float)GIMBAL_DEFAULT_UNSET_ROM
-                : as5600_raw_to_degrees(ctrl_out.pan_setpoint_raw);
+                : as5600_raw_to_degrees(pan_out->setpoint_raw);
 
             // Axis info stream
             if (pan_axis_en) {
-                opcomms_intcomm_MotorDirection dir_enum = (ctrl_out.pan_motor_dir == 0)
+                opcomms_intcomm_MotorDirection dir_enum = (pan_out->motor_dir == 0)
                     ? opcomms_intcomm_MotorDirection_MOTOR_DIR_CW
                     : opcomms_intcomm_MotorDirection_MOTOR_DIR_CCW;
 
                 if (proto_encode_axis_stream(opcomms_intcomm_Axis_AXIS_PAN,
-                                             pan_pos_deg, dir_enum, ctrl_out.pan_motor_pwm,
+                                             pan_pos_deg, dir_enum, pan_out->motor_pwm,
                                              &tx_wire)) {
                     xQueueSend(ctx->txQueue, &tx_wire, 0);
                 }
@@ -64,8 +66,8 @@ void stream_task(void *pvParameters) {
             if (pan_pid_en) {
                 if (proto_encode_pid_stream(opcomms_intcomm_Axis_AXIS_PAN,
                                             pan_setpoint_deg, pan_pos_deg,
-                                            ctrl_out.pan_p_term, ctrl_out.pan_i_term,
-                                            ctrl_out.pan_d_term, ctrl_out.pan_pid_output,
+                                            pan_out->p_term, pan_out->i_term,
+                                            pan_out->d_term, pan_out->pid_output,
                                             &tx_wire)) {
                     xQueueSend(ctx->txQueue, &tx_wire, 0);
                 }

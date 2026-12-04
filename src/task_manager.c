@@ -4,6 +4,7 @@
 #include "semphr.h"
 
 #include "task_manager.h"
+#include "controls/control_types.h"
 #include "comms/packet.h"
 #include "tasks/usb_task.h"
 #include "tasks/control_task.h"
@@ -48,19 +49,24 @@ void task_manager_init(gimbal_t *gimbal) {
     ctx.faultQueue         = faultQueue;
 
     // Setup initial mailbox states before starting tasks
-    control_input_t init_in = {
+    control_input_t init_in = {0};
+    init_in.axes[GIMBAL_AXIS_PAN] = (axis_control_input_t){
         .mode            = gimbal->state.gimbal_mode,
         .setpoint_raw    = gimbal->state.pan_position_setpoint,
         .lower_limit_raw = gimbal->state.pan_lower_limit,
         .upper_limit_raw = gimbal->state.pan_upper_limit,
-        .pan_pid_params  = gimbal->state.pan_pid_params,
+        .pid_params      = gimbal->state.pan_pid_params,
         .params_version  = gimbal->state.params_version,
+    };
+    init_in.axes[GIMBAL_AXIS_TILT] = (axis_control_input_t){
+        .mode = GIMBAL_MODE_FREE,
     };
     xQueueOverwrite(controlCmdQueue, &init_in);
 
-    control_output_t init_out = {
-        .pan_position_raw = gimbal->state.pan_position,
-        .pan_setpoint_raw = gimbal->state.pan_position_setpoint,
+    control_output_t init_out = {0};
+    init_out.axes[GIMBAL_AXIS_PAN] = (axis_control_output_t){
+        .measured_raw = gimbal->state.pan_position,
+        .setpoint_raw = gimbal->state.pan_position_setpoint,
     };
     xQueueOverwrite(controlOutputQueue, &init_out);
 

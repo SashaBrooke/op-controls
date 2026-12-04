@@ -4,6 +4,7 @@
 #include "semphr.h"
 
 #include "tasks/comm_process_task.h"
+#include "controls/control_types.h"
 #include "task_context.h"
 #include "comms/packet.h"
 #include "comms/proto_codec.h"
@@ -26,18 +27,22 @@ void comm_process_task(void *pvParameters) {
 
                 // Refresh current encoder position from latest Core 1 telemetry snapshot
                 if (xQueuePeek(ctx->controlOutputQueue, &latest_out, 0) == pdTRUE) {
-                    ctx->gimbal->state.pan_position = latest_out.pan_position_raw;
+                    ctx->gimbal->state.pan_position = latest_out.axes[GIMBAL_AXIS_PAN].measured_raw;
                 }
 
                 command_dispatch(&cmd, ctx->gimbal, &ack);
 
                 // Publish updated targets/parameters to Core 1 control loop
-                control_input_t ctrl_in = {
+                control_input_t ctrl_in = {0};
+                xQueuePeek(ctx->controlCmdQueue, &ctrl_in, 0);
+
+                ctrl_in.axes[GIMBAL_AXIS_PAN] = (axis_control_input_t){
                     .mode            = ctx->gimbal->state.gimbal_mode,
                     .setpoint_raw    = ctx->gimbal->state.pan_position_setpoint,
                     .lower_limit_raw = ctx->gimbal->state.pan_lower_limit,
                     .upper_limit_raw = ctx->gimbal->state.pan_upper_limit,
-                    .pan_pid_params  = ctx->gimbal->state.pan_pid_params,
+                    .pid_params      = ctx->gimbal->state.pan_pid_params,
+                    .motion_params   = ctrl_in.axes[GIMBAL_AXIS_PAN].motion_params,
                     .params_version  = ctx->gimbal->state.params_version,
                 };
                 xQueueOverwrite(ctx->controlCmdQueue, &ctrl_in);

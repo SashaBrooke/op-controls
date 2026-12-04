@@ -51,14 +51,18 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
     include_directories(${FW_SOURCE_DIR})
 
     set(SOURCES
-        ${FW_SOURCE_DIR}/main.c
-        ${FW_SOURCE_DIR}/usb_descriptors.c
         ${FW_SOURCE_DIR}/hardware_configuration.c
+        ${FW_SOURCE_DIR}/main.c
         ${FW_SOURCE_DIR}/task_manager.c
-        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/usb_descriptors.c
         ${FW_SOURCE_DIR}/comms/command.c
         ${FW_SOURCE_DIR}/comms/packet.c
+        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/controls/controller_module.c
+        ${FW_SOURCE_DIR}/controls/limit_module.c
+        ${FW_SOURCE_DIR}/controls/motion_module.c
         ${FW_SOURCE_DIR}/controls/pid.c
+        ${FW_SOURCE_DIR}/controls/sensor_module.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_configuration.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_engine.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
