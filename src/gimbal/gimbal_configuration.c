@@ -60,12 +60,9 @@ bool load_gimbal_configuration(gimbal_configuration_t *config) {
         // If the checksum is valid, copy the saved configuration into the provided structure
         memcpy(config, buffer, configSize);
         free(buffer);
-        // printf("Gimbal configuration loaded successfully.\n");
-        // TODO: queue error packet
         return true;
     } else {
         free(buffer);
-        // printf("No configuration to load.\n");
         // TODO: queue error packet
         return false;
     }
