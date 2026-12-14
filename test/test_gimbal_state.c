@@ -6,12 +6,12 @@ void tearDown(void) {}
 
 void test_setup_gimbal_state_defaults(void) {
     gimbal_state_t state = {0};
-    state.gimbal_mode = GIMBAL_MODE_ARMED; // Poison before setup
+    state.gimbal_mode = opcomms_intcomm_GimbalMode_ARMED; // Poison before setup
 
     setup_gimbal_state(&state);
 
     TEST_ASSERT_TRUE(state.saved_configuration);
-    TEST_ASSERT_EQUAL(GIMBAL_MODE_FREE, state.gimbal_mode);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_GimbalMode_FREE, state.gimbal_mode);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 0.0f, state.pan_position);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, (float)GIMBAL_DEFAULT_UNSET_ROM, state.pan_position_setpoint);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, (float)GIMBAL_DEFAULT_UNSET_ROM, state.pan_lower_limit);

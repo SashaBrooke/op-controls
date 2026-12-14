@@ -12,7 +12,7 @@ void test_proto_decode_command_roundtrip(void) {
     pkt.which_payload = opcomms_intcomm_IntcommPacket_command_tag;
     pkt.payload.command.packet_id = 77;
     pkt.payload.command.which_cmd = opcomms_intcomm_Command_setpoint_command_tag;
-    pkt.payload.command.cmd.setpoint_command.axis = opcomms_intcomm_Axis_AXIS_PAN;
+    pkt.payload.command.cmd.setpoint_command.axis = opcomms_intcomm_Axis_PAN;
     pkt.payload.command.cmd.setpoint_command.setpoint = 1234.5f;
 
     raw_pb_frame_t raw = {0};
@@ -45,7 +45,7 @@ void test_proto_decode_rejects_non_command_packet(void) {
 void test_proto_encode_ack_roundtrip(void) {
     opcomms_intcomm_Ack ack = opcomms_intcomm_Ack_init_zero;
     ack.packet_id = 42;
-    ack.code = opcomms_intcomm_AckCode_STATUS_OUT_OF_LIMITS;
+    ack.code = opcomms_intcomm_AckCode_OUT_OF_LIMITS;
 
     wire_frame_t wire = {0};
     TEST_ASSERT_TRUE(proto_encode_ack(&ack, &wire));
@@ -58,7 +58,7 @@ void test_proto_encode_ack_roundtrip(void) {
     TEST_ASSERT_TRUE(pb_decode(&istream, opcomms_intcomm_IntcommPacket_fields, &rx));
     TEST_ASSERT_EQUAL(opcomms_intcomm_IntcommPacket_ack_tag, rx.which_payload);
     TEST_ASSERT_EQUAL_UINT32(42, rx.payload.ack.packet_id);
-    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_STATUS_OUT_OF_LIMITS, rx.payload.ack.code);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OUT_OF_LIMITS, rx.payload.ack.code);
 }
 
 void test_proto_encode_stream_packets_roundtrip(void) {
@@ -68,8 +68,8 @@ void test_proto_encode_stream_packets_roundtrip(void) {
 
     // AxisInfo
     TEST_ASSERT_TRUE(proto_encode_axis_stream(
-        opcomms_intcomm_Axis_AXIS_PAN, 95.25f,
-        opcomms_intcomm_MotorDirection_MOTOR_DIR_CW, 310, &wire));
+        opcomms_intcomm_Axis_PAN, 95.25f,
+        opcomms_intcomm_MotorDirection_CW, 310, &wire));
     TEST_ASSERT_TRUE(packet_unframe(wire.data, wire.len - 1, &raw));
 
     pb_istream_t istream = pb_istream_from_buffer(raw.data, raw.len);
@@ -80,7 +80,7 @@ void test_proto_encode_stream_packets_roundtrip(void) {
 
     // PidInfo
     TEST_ASSERT_TRUE(proto_encode_pid_stream(
-        opcomms_intcomm_Axis_AXIS_PAN, 100.0f, 95.25f, 4.0f, 1.0f, 0.25f, 5.25f, &wire));
+        opcomms_intcomm_Axis_PAN, 100.0f, 95.25f, 4.0f, 1.0f, 0.25f, 5.25f, &wire));
     TEST_ASSERT_TRUE(packet_unframe(wire.data, wire.len - 1, &raw));
 
     rx = (opcomms_intcomm_IntcommPacket)opcomms_intcomm_IntcommPacket_init_zero;
@@ -90,11 +90,27 @@ void test_proto_encode_stream_packets_roundtrip(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 5.25f, rx.payload.stream.data.pid_info.output);
 }
 
+void test_encode_fault_report(void) {
+    opcomms_intcomm_FaultReport report = {.active_faults = 1, .raised_faults = 3};
+    wire_frame_t wire = {0};
+    TEST_ASSERT_TRUE(proto_encode_fault_report(&report, &wire));
+
+    raw_pb_frame_t raw = {0};
+    TEST_ASSERT_TRUE(packet_unframe(wire.data, wire.len - 1, &raw));
+    opcomms_intcomm_IntcommPacket rx = opcomms_intcomm_IntcommPacket_init_zero;
+    pb_istream_t istream = pb_istream_from_buffer(raw.data, raw.len);
+    TEST_ASSERT_TRUE(pb_decode(&istream, opcomms_intcomm_IntcommPacket_fields, &rx));
+    TEST_ASSERT_EQUAL(opcomms_intcomm_Stream_fault_report_tag, rx.payload.stream.which_data);
+    TEST_ASSERT_EQUAL_HEX32(1, rx.payload.stream.data.fault_report.active_faults);
+    TEST_ASSERT_EQUAL_HEX32(3, rx.payload.stream.data.fault_report.raised_faults);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_proto_decode_command_roundtrip);
     RUN_TEST(test_proto_decode_rejects_non_command_packet);
     RUN_TEST(test_proto_encode_ack_roundtrip);
     RUN_TEST(test_proto_encode_stream_packets_roundtrip);
+    RUN_TEST(test_encode_fault_report);
     return UNITY_END();
 }

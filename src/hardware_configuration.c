@@ -61,3 +61,8 @@ void setup_gpio() {
     gpio_set_dir(ERROR_PIN, GPIO_OUT);
     gpio_put(ERROR_PIN, 0);  // Default LOW, just be explicit
 }
+
+/* Zero all motor PWM */
+void disable_motor_outputs(void) {
+    pwm_set_gpio_level(PAN_PWM_PIN, 0);
+}

@@ -7,14 +7,16 @@
 
 #include "gimbal/gimbal.h"
 #include "hardware_configuration.h"
+#include "health/motor_watchdog.h"
 #include "task_manager.h"
 
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
     (void)xTask;
     (void)pcTaskName;
 
-    gpio_put(ERROR_PIN, 1);
     taskDISABLE_INTERRUPTS();
+    disable_motor_outputs();
+    gpio_put(ERROR_PIN, 1);
     for (;;) {
         tight_loop_contents();
     }
@@ -61,6 +63,9 @@ int main() {
     board_init();
 
     setup_gpio();
+
+    // Zero PWM if the control task ever stops running
+    motor_watchdog_start_timer();
 
     // Setup gimbal instance
     setup_gimbal(&gimbal);

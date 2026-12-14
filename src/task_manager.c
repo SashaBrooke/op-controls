@@ -4,6 +4,7 @@
 #include "semphr.h"
 
 #include "task_manager.h"
+#include "health/motor_watchdog.h"
 #include "controls/control_types.h"
 #include "comms/packet.h"
 #include "tasks/usb_task.h"
@@ -37,6 +38,17 @@ void task_manager_init(gimbal_t *gimbal) {
     // Setup fault event queue for health manager task
     faultQueue = xQueueCreate(FAULT_QUEUE_LEN, sizeof(fault_event_t));
 
+    motor_watchdog_report_to(faultQueue);
+
+    // A warning, so it does not block arming. Stays set until the next boot
+    if (motor_watchdog_caused_reboot()) {
+        fault_event_t reboot = {
+            .source       = FAULT_SOURCE_BOOT,
+            .warning_mask = warning_bit_mask(opcomms_intcomm_WarningBit_WATCHDOG_REBOOT),
+        };
+        xQueueSend(faultQueue, &reboot, 0);
+    }
+
     gimbalMutex = xSemaphoreCreateMutex();
 
     // Setup task context
@@ -50,7 +62,7 @@ void task_manager_init(gimbal_t *gimbal) {
 
     // Setup initial mailbox states before starting tasks
     control_input_t init_in = {0};
-    init_in.axes[GIMBAL_AXIS_PAN] = (axis_control_input_t){
+    init_in.axes[opcomms_intcomm_Axis_PAN] = (axis_control_input_t){
         .mode            = gimbal->state.gimbal_mode,
         .setpoint_raw    = gimbal->state.pan_position_setpoint,
         .lower_limit_raw = gimbal->state.pan_lower_limit,
@@ -58,13 +70,13 @@ void task_manager_init(gimbal_t *gimbal) {
         .pid_params      = gimbal->state.pan_pid_params,
         .params_version  = gimbal->state.params_version,
     };
-    init_in.axes[GIMBAL_AXIS_TILT] = (axis_control_input_t){
-        .mode = GIMBAL_MODE_FREE,
+    init_in.axes[opcomms_intcomm_Axis_TILT] = (axis_control_input_t){
+        .mode = opcomms_intcomm_GimbalMode_FREE,
     };
     xQueueOverwrite(controlCmdQueue, &init_in);
 
     control_output_t init_out = {0};
-    init_out.axes[GIMBAL_AXIS_PAN] = (axis_control_output_t){
+    init_out.axes[opcomms_intcomm_Axis_PAN] = (axis_control_output_t){
         .measured_raw = gimbal->state.pan_position,
         .setpoint_raw = gimbal->state.pan_position_setpoint,
     };

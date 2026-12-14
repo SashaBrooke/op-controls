@@ -12,14 +12,20 @@ typedef struct {
     float         raw_angle;
     bool          healthy;
     bool          mask_changed;
-    uint32_t      active_mask;
+    uint32_t      fault_mask;
     fault_event_t fault;
 } sensor_reading_t;
 
 void sensor_module_init(void);
 
+/**
+ * @brief Call once a step's fault event has been queued. Until then, each step
+ *        keeps reporting `mask_changed` so the event is offered again.
+ */
+void sensor_module_fault_sent(opcomms_intcomm_Axis axis, const fault_event_t *evt);
+
 sensor_reading_t sensor_module_step(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     gimbal_t *gimbal,
     uint64_t now_us
 );

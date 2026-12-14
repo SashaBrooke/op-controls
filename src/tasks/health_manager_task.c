@@ -1,4 +1,4 @@
-#include <stdio.h>
+#include "tusb.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -7,63 +7,80 @@
 
 #include "tasks/health_manager_task.h"
 #include "task_context.h"
+#include "task_manager.h"
 #include "controls/control_types.h"
 #include "gimbal/gimbal.h"
 #include "comms/packet.h"
 #include "comms/proto_codec.h"
+#include "health/health_monitor.h"
+#include "software_configuration.h"
 
-static uint32_t s_source_masks[FAULT_SOURCE_SYSTEM + 1] = {0};
-
-/* Enforce safe gimbal state when a fault requires disarming */
+/* Enforce safe gimbal state. Caller must hold gimbalMutex */
 static void enforce_safety_disarm(task_context_t *ctx) {
-    xSemaphoreTake(ctx->gimbalMutex, portMAX_DELAY);
-
-    if (ctx->gimbal->state.gimbal_mode != GIMBAL_MODE_FREE) {
-        ctx->gimbal->state.gimbal_mode = GIMBAL_MODE_FREE;
+    if (ctx->gimbal->state.gimbal_mode != opcomms_intcomm_GimbalMode_FREE) {
+        ctx->gimbal->state.gimbal_mode = opcomms_intcomm_GimbalMode_FREE;
 
         control_input_t ctrl_in = {0};
         xQueuePeek(ctx->controlCmdQueue, &ctrl_in, 0);
 
-        ctrl_in.axes[GIMBAL_AXIS_PAN].mode            = GIMBAL_MODE_FREE;
-        ctrl_in.axes[GIMBAL_AXIS_PAN].setpoint_raw    = ctx->gimbal->state.pan_position_setpoint;
-        ctrl_in.axes[GIMBAL_AXIS_PAN].lower_limit_raw = ctx->gimbal->state.pan_lower_limit;
-        ctrl_in.axes[GIMBAL_AXIS_PAN].upper_limit_raw = ctx->gimbal->state.pan_upper_limit;
-        ctrl_in.axes[GIMBAL_AXIS_PAN].pid_params      = ctx->gimbal->state.pan_pid_params;
-        ctrl_in.axes[GIMBAL_AXIS_PAN].params_version  = ctx->gimbal->state.params_version;
+        ctrl_in.axes[opcomms_intcomm_Axis_PAN].mode            = opcomms_intcomm_GimbalMode_FREE;
+        ctrl_in.axes[opcomms_intcomm_Axis_PAN].setpoint_raw    = ctx->gimbal->state.pan_position_setpoint;
+        ctrl_in.axes[opcomms_intcomm_Axis_PAN].lower_limit_raw = ctx->gimbal->state.pan_lower_limit;
+        ctrl_in.axes[opcomms_intcomm_Axis_PAN].upper_limit_raw = ctx->gimbal->state.pan_upper_limit;
+        ctrl_in.axes[opcomms_intcomm_Axis_PAN].pid_params      = ctx->gimbal->state.pan_pid_params;
+        ctrl_in.axes[opcomms_intcomm_Axis_PAN].params_version  = ctx->gimbal->state.params_version;
 
-        ctrl_in.axes[GIMBAL_AXIS_TILT].mode           = GIMBAL_MODE_FREE;
+        ctrl_in.axes[opcomms_intcomm_Axis_TILT].mode           = opcomms_intcomm_GimbalMode_FREE;
 
         xQueueOverwrite(ctx->controlCmdQueue, &ctrl_in);
     }
+}
 
+static void handle_event(task_context_t *ctx, const fault_event_t *evt) {
+    // One lock, so an arm command cannot slip in between these steps
+    xSemaphoreTake(ctx->gimbalMutex, portMAX_DELAY);
+    health_monitor_record(evt);
+    if (health_monitor_should_disarm(evt)) {
+        enforce_safety_disarm(ctx);
+    }
     xSemaphoreGive(ctx->gimbalMutex);
 }
 
-static void record_fault_event(const fault_event_t *evt) {
-    if (evt == NULL || evt->source > FAULT_SOURCE_SYSTEM) {
+/* Queue a report when one is due. If TX is full, it is retried next period */
+static void send_fault_report(task_context_t *ctx) {
+    opcomms_intcomm_FaultReport report;
+    wire_frame_t tx_wire;
+
+    // TX drops frames with no host, so keep what was raised until there is one
+    if (!tud_mounted()) {
         return;
     }
-    s_source_masks[evt->source] = evt->active_mask;
+
+    uint32_t now_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount());
+    if (health_monitor_get_report(&report, now_ms) &&
+        proto_encode_fault_report(&report, &tx_wire) &&
+        xQueueSend(ctx->txQueue, &tx_wire, 0) == pdTRUE) {
+        health_monitor_report_sent(now_ms);
+    }
 }
 
-/* Event-driven health & fault supervisor running on Core 0 */
+/* Health & fault supervisor running on Core 0 */
 void health_manager_task(void *pvParameters) {
     task_context_t *ctx = (task_context_t *)pvParameters;
     fault_event_t evt;
-    wire_frame_t tx_wire;
 
     for (;;) {
-        if (xQueueReceive(ctx->faultQueue, &evt, portMAX_DELAY) == pdTRUE) {
-            record_fault_event(&evt);
+        // Wake at least every period so the heartbeat keeps advancing
+        if (xQueueReceive(ctx->faultQueue, &evt, pdMS_TO_TICKS(HEALTH_MANAGER_PERIOD_MS)) == pdTRUE) {
+            handle_event(ctx, &evt);
 
-            if (evt.requires_disarm || fault_mask_has_faults(evt.active_mask)) {
-                enforce_safety_disarm(ctx);
+            // Drain the rest of the burst, bounded so a noisy source cannot hold us here
+            for (size_t i = 1; i < FAULT_QUEUE_LEN && xQueueReceive(ctx->faultQueue, &evt, 0) == pdTRUE; i++) {
+                handle_event(ctx, &evt);
             }
-
-            // TODO: Encode fault_event_t into opcomms Protobuf packet and send via ctx->txQueue:
-            // if (proto_encode_fault(&evt, &tx_wire)) {
-            //     xQueueSend(ctx->txQueue, &tx_wire, pdMS_TO_TICKS(10));
-            // }
         }
+
+        send_fault_report(ctx);
+        health_monitor_beat();
     }
 }

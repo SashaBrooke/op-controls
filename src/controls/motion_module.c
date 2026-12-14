@@ -6,10 +6,10 @@ typedef struct {
     float          pos;
     float          vel;
     bool           active;
-    homing_phase_e homing_phase;
+    opcomms_intcomm_HomingPhase homing_phase;
 } motion_axis_state_t;
 
-static motion_axis_state_t s_motion_state[GIMBAL_AXIS_COUNT] = {0};
+static motion_axis_state_t s_motion_state[_opcomms_intcomm_Axis_ARRAYSIZE] = {0};
 
 static float step_trapezoidal_profile(
     motion_axis_state_t *st,
@@ -87,21 +87,20 @@ static float step_constant_drive_profile(
 }
 
 void motion_module_init(void) {
-    for (size_t i = 0; i < GIMBAL_AXIS_COUNT; i++) {
+    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
         s_motion_state[i] = (motion_axis_state_t){
             .pos = 0.0f,
             .vel = 0.0f,
             .active = false,
-            .homing_phase = HOMING_PHASE_IDLE,
+            .homing_phase = opcomms_intcomm_HomingPhase_IDLE,
         };
     }
 }
 
 motion_plan_t motion_module_step(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     const axis_control_input_t *cmd,
-    bool limit_fault_latched,
-    bool sensor_healthy,
+    bool fault_active,
     bool at_lower_limit,
     bool at_upper_limit,
     float measured_raw,
@@ -110,19 +109,19 @@ motion_plan_t motion_module_step(
     motion_plan_t plan = {
         .target_raw = measured_raw,
         .drive_enabled = false,
-        .homing_phase = HOMING_PHASE_IDLE,
+        .homing_phase = opcomms_intcomm_HomingPhase_IDLE,
     };
 
-    if (axis >= GIMBAL_AXIS_COUNT || cmd == NULL) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE || cmd == NULL) {
         return plan;
     }
 
     motion_axis_state_t *st = &s_motion_state[axis];
 
     switch (cmd->mode) {
-        case GIMBAL_MODE_ARMED:
-            if (!limit_fault_latched && sensor_healthy) {
-                st->homing_phase = HOMING_PHASE_IDLE;
+        case opcomms_intcomm_GimbalMode_ARMED:
+            if (!fault_active) {
+                st->homing_phase = opcomms_intcomm_HomingPhase_IDLE;
                 plan.target_raw = step_trapezoidal_profile(
                     st, cmd->setpoint_raw, measured_raw, &cmd->motion_params, dt_sec
                 );
@@ -130,20 +129,20 @@ motion_plan_t motion_module_step(
                 plan.homing_phase = st->homing_phase;
                 return plan;
             }
-            /* fallthrough to safe stop if fault-latched or sensor unhealthy */
+            /* fallthrough to safe stop while any fault is active */
             /* fallthrough */
 
-        case GIMBAL_MODE_HOMING:
-            if (cmd->mode == GIMBAL_MODE_HOMING && sensor_healthy && !limit_fault_latched) {
-                if (st->homing_phase == HOMING_PHASE_IDLE) {
-                    st->homing_phase = HOMING_PHASE_SEEK_LOWER;
+        case opcomms_intcomm_GimbalMode_HOMING:
+            if (cmd->mode == opcomms_intcomm_GimbalMode_HOMING && !fault_active) {
+                if (st->homing_phase == opcomms_intcomm_HomingPhase_IDLE) {
+                    st->homing_phase = opcomms_intcomm_HomingPhase_SEEK_LOWER;
                 }
 
-                if (st->homing_phase == HOMING_PHASE_SEEK_LOWER) {
+                if (st->homing_phase == opcomms_intcomm_HomingPhase_SEEK_LOWER) {
                     if (at_lower_limit) {
                         st->active = false;
                         st->vel = 0.0f;
-                        st->homing_phase = HOMING_PHASE_SEEK_UPPER;
+                        st->homing_phase = opcomms_intcomm_HomingPhase_SEEK_UPPER;
                     } else {
                         plan.target_raw = step_constant_drive_profile(
                             st, measured_raw, -500.0f, dt_sec
@@ -154,11 +153,11 @@ motion_plan_t motion_module_step(
                     }
                 }
 
-                if (st->homing_phase == HOMING_PHASE_SEEK_UPPER) {
+                if (st->homing_phase == opcomms_intcomm_HomingPhase_SEEK_UPPER) {
                     if (at_upper_limit) {
                         st->active = false;
                         st->vel = 0.0f;
-                        st->homing_phase = HOMING_PHASE_DONE;
+                        st->homing_phase = opcomms_intcomm_HomingPhase_DONE;
                     } else {
                         plan.target_raw = step_constant_drive_profile(
                             st, measured_raw, 500.0f, dt_sec
@@ -169,7 +168,7 @@ motion_plan_t motion_module_step(
                     }
                 }
 
-                if (st->homing_phase == HOMING_PHASE_DONE) {
+                if (st->homing_phase == opcomms_intcomm_HomingPhase_DONE) {
                     st->active = false;
                     st->vel = 0.0f;
                     plan.target_raw = measured_raw;
@@ -186,12 +185,12 @@ motion_plan_t motion_module_step(
             plan.homing_phase = st->homing_phase;
             return plan;
 
-        case GIMBAL_MODE_FREE:
+        case opcomms_intcomm_GimbalMode_FREE:
         default:
             st->pos = measured_raw;
             st->vel = 0.0f;
             st->active = false;
-            st->homing_phase = HOMING_PHASE_IDLE;
+            st->homing_phase = opcomms_intcomm_HomingPhase_IDLE;
             plan.target_raw = measured_raw;
             plan.drive_enabled = false;
             plan.homing_phase = st->homing_phase;

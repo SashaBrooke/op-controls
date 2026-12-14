@@ -1,6 +1,9 @@
 /**
  * @file health_types.h
- * @brief Fault bitmasks, severity helpers, and health event definitions.
+ * @brief Warning/fault bitmask helpers and health event definitions.
+ *
+ * The WarningBit and FaultBit enums (intcomm.proto) are bit positions within
+ * two separate 32-bit masks. Any bit set in a fault mask requires a disarm.
  */
 
 #ifndef HEALTH_TYPES_H
@@ -9,67 +12,46 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#include "intcomm.pb.h"
+
+_Static_assert(_opcomms_intcomm_WarningBit_ARRAYSIZE <= 32, "WarningBit exceeds 32-bit mask");
+_Static_assert(_opcomms_intcomm_FaultBit_ARRAYSIZE <= 32, "FaultBit exceeds 32-bit mask");
+
 typedef enum {
     FAULT_SOURCE_NONE = 0,
     FAULT_SOURCE_CONTROL,
     FAULT_SOURCE_ENCODER,
     FAULT_SOURCE_COMMS,
-    FAULT_SOURCE_SYSTEM,
+    FAULT_SOURCE_RTOS_CONTROL, /**< Control loop, reported by the motor watchdog */
+    FAULT_SOURCE_RTOS_HEALTH,  /**< Health manager, reported by the control task */
+    FAULT_SOURCE_BOOT,         /**< Raised once at startup */
+    FAULT_SOURCE_COUNT,
 } fault_source_e;
 
-typedef enum {
-    FAULT_SEVERITY_WARNING = 0,
-    FAULT_SEVERITY_FAULT,
-} fault_severity_e;
-
-/* Warning bits (bits 0..15): non-disarming conditions */
-typedef enum {
-    WARNING_BIT_PAN_MAG_LOW        = (1 << 0),
-    WARNING_BIT_PAN_MAG_HIGH       = (1 << 1),
-    WARNING_BIT_TILT_MAG_LOW       = (1 << 2),
-    WARNING_BIT_TILT_MAG_HIGH      = (1 << 3),
-    WARNING_BIT_ENCODER_READ_RETRY = (1 << 4),
-} warning_bit_e;
-
-/* Fault bits (bits 16..30): disarming safety faults */
-typedef enum {
-    FAULT_BIT_PAN_LOWER_LIMIT      = (1 << 16),
-    FAULT_BIT_PAN_UPPER_LIMIT      = (1 << 17),
-    FAULT_BIT_TILT_LOWER_LIMIT     = (1 << 18),
-    FAULT_BIT_TILT_UPPER_LIMIT     = (1 << 19),
-    FAULT_BIT_PAN_ENCODER_FAIL     = (1 << 20),
-    FAULT_BIT_TILT_ENCODER_FAIL    = (1 << 21),
-} fault_bit_e;
-
-#define WARNING_MASK_ALL ((uint32_t)( \
-    WARNING_BIT_PAN_MAG_LOW | \
-    WARNING_BIT_PAN_MAG_HIGH | \
-    WARNING_BIT_TILT_MAG_LOW | \
-    WARNING_BIT_TILT_MAG_HIGH | \
-    WARNING_BIT_ENCODER_READ_RETRY))
-
-#define FAULT_MASK_ALL ((uint32_t)( \
-    FAULT_BIT_PAN_LOWER_LIMIT | \
-    FAULT_BIT_PAN_UPPER_LIMIT | \
-    FAULT_BIT_TILT_LOWER_LIMIT | \
-    FAULT_BIT_TILT_UPPER_LIMIT | \
-    FAULT_BIT_PAN_ENCODER_FAIL | \
-    FAULT_BIT_TILT_ENCODER_FAIL))
-
-static inline bool fault_mask_has_faults(uint32_t mask) {
-    return (mask & FAULT_MASK_ALL) != 0U;
+static inline uint32_t warning_bit_mask(opcomms_intcomm_WarningBit bit) {
+    return UINT32_C(1) << (uint32_t)bit;
 }
 
-static inline fault_severity_e fault_severity_from_mask(uint32_t mask) {
-    return fault_mask_has_faults(mask) ? FAULT_SEVERITY_FAULT : FAULT_SEVERITY_WARNING;
+static inline uint32_t fault_bit_mask(opcomms_intcomm_FaultBit bit) {
+    return UINT32_C(1) << (uint32_t)bit;
+}
+
+static inline bool warning_is_active(uint32_t warning_mask, opcomms_intcomm_WarningBit bit) {
+    return (warning_mask & warning_bit_mask(bit)) != 0U;
+}
+
+static inline bool fault_is_active(uint32_t fault_mask, opcomms_intcomm_FaultBit bit) {
+    return (fault_mask & fault_bit_mask(bit)) != 0U;
 }
 
 typedef struct {
-    uint64_t         timestamp_us;
-    fault_source_e   source;
-    uint32_t         active_mask;     /**< Bitmask of active warning/fault bits (0 = all cleared) */
-    fault_severity_e severity;        /**< FAULT_SEVERITY_FAULT if any FAULT_BIT_* is active */
-    bool             requires_disarm; /**< True when severity == FAULT_SEVERITY_FAULT */
+    uint64_t       timestamp_us;
+    fault_source_e source;
+    opcomms_intcomm_Axis axis;
+    uint32_t       warning_mask; /**< Active WarningBit positions (0 = none) */
+    uint32_t       fault_mask;   /**< Active FaultBit positions (0 = none) */
+    uint32_t       raised_warning_mask; /**< Raised since the last queued event */
+    uint32_t       raised_fault_mask;   /**< Raised since the last queued event */
 } fault_event_t;
 
 #endif // HEALTH_TYPES_H

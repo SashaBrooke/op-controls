@@ -37,4 +37,9 @@
  */
 void setup_gpio();
 
+/**
+ * @brief Zeroes all motor PWM. Safe to call from an interrupt.
+ */
+void disable_motor_outputs(void);
+
 #endif // HARDWARE_CONFIGURATION_H

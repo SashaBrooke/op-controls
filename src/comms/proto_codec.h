@@ -21,4 +21,7 @@ bool proto_encode_pid_stream(opcomms_intcomm_Axis axis, float setpoint, float me
                              float p_term, float i_term, float d_term, float output,
                              wire_frame_t *out_wire);
 
+// Encode a FaultReport stream message into a COBS-framed wire packet
+bool proto_encode_fault_report(const opcomms_intcomm_FaultReport *report, wire_frame_t *out_wire);
+
 #endif // PROTO_CODEC_H

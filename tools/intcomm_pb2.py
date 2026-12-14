@@ -24,23 +24,29 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\rintcomm.proto\x12\x0fopcomms.intcomm\"\x95\x02\n\tPidParams\x12\x0f\n\x02kp\x18\x01 \x01(\x02H\x00\x88\x01\x01\x12\x0f\n\x02ki\x18\x02 \x01(\x02H\x01\x88\x01\x01\x12\x0f\n\x02kd\x18\x03 \x01(\x02H\x02\x88\x01\x01\x12\x10\n\x03tau\x18\x04 \x01(\x02H\x03\x88\x01\x01\x12\x18\n\x0bout_lim_min\x18\x05 \x01(\x02H\x04\x88\x01\x01\x12\x18\n\x0bout_lim_max\x18\x06 \x01(\x02H\x05\x88\x01\x01\x12\x18\n\x0bint_lim_min\x18\x07 \x01(\x02H\x06\x88\x01\x01\x12\x18\n\x0bint_lim_max\x18\x08 \x01(\x02H\x07\x88\x01\x01\x42\x05\n\x03_kpB\x05\n\x03_kiB\x05\n\x03_kdB\x06\n\x04_tauB\x0e\n\x0c_out_lim_minB\x0e\n\x0c_out_lim_maxB\x0e\n\x0c_int_lim_minB\x0e\n\x0c_int_lim_max\"F\n\nAxisLimits\x12\x13\n\x0blower_limit\x18\x01 \x01(\x02\x12\x13\n\x0bupper_limit\x18\x02 \x01(\x02\x12\x0e\n\x06is_set\x18\x03 \x01(\x08\"m\n\x10GimbalConfigData\x12+\n\x07pan_pid\x18\x01 \x01(\x0b\x32\x1a.opcomms.intcomm.PidParams\x12,\n\x08tilt_pid\x18\x02 \x01(\x0b\x32\x1a.opcomms.intcomm.PidParams\"\xed\x01\n\x0fGimbalStateData\x12)\n\x04mode\x18\x01 \x01(\x0e\x32\x1b.opcomms.intcomm.GimbalMode\x12\x1b\n\x13saved_configuration\x18\x02 \x01(\x08\x12\x14\n\x0cpan_setpoint\x18\x03 \x01(\x02\x12\x19\n\x11pan_current_angle\x18\x04 \x01(\x02\x12/\n\npan_limits\x18\x05 \x01(\x0b\x32\x1b.opcomms.intcomm.AxisLimits\x12\x18\n\x10streaming_global\x18\x06 \x01(\x08\x12\x16\n\x0estream_rate_hz\x18\x07 \x01(\r\"\xd5\x01\n\rStreamCommand\x12\x1d\n\x10global_streaming\x18\x01 \x01(\x08H\x00\x88\x01\x01\x12\x1b\n\x0estream_rate_hz\x18\x02 \x01(\rH\x01\x88\x01\x01\x12\x1c\n\x0fpan_axis_stream\x18\x03 \x01(\x08H\x02\x88\x01\x01\x12\x1b\n\x0epan_pid_stream\x18\x04 \x01(\x08H\x03\x88\x01\x01\x42\x13\n\x11_global_streamingB\x11\n\x0f_stream_rate_hzB\x12\n\x10_pan_axis_streamB\x11\n\x0f_pan_pid_stream\"H\n\x0fSetpointCommand\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12\x10\n\x08setpoint\x18\x02 \x01(\x02\"`\n\rPidSetCommand\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12*\n\x06params\x18\x02 \x01(\x0b\x32\x1a.opcomms.intcomm.PidParams\"7\n\x10PidRevertCommand\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\"\xcf\x02\n\x07\x43ommand\x12\x11\n\tpacket_id\x18\x01 \x01(\r\x12\x38\n\x0estream_command\x18\x02 \x01(\x0b\x32\x1e.opcomms.intcomm.StreamCommandH\x00\x12\x36\n\rsystem_action\x18\x03 \x01(\x0e\x32\x1d.opcomms.intcomm.SystemActionH\x00\x12<\n\x10setpoint_command\x18\x04 \x01(\x0b\x32 .opcomms.intcomm.SetpointCommandH\x00\x12\x39\n\x0fpid_set_command\x18\x05 \x01(\x0b\x32\x1e.opcomms.intcomm.PidSetCommandH\x00\x12?\n\x12pid_revert_command\x18\x06 \x01(\x0b\x32!.opcomms.intcomm.PidRevertCommandH\x00\x42\x05\n\x03\x63md\"\x89\x01\n\x08\x41xisInfo\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12\x11\n\tangle_deg\x18\x02 \x01(\x02\x12\x32\n\tmotor_dir\x18\x03 \x01(\x0e\x32\x1f.opcomms.intcomm.MotorDirection\x12\x11\n\tmotor_pwm\x18\x04 \x01(\r\"\x92\x01\n\x07PidInfo\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12\x10\n\x08setpoint\x18\x02 \x01(\x02\x12\x10\n\x08measured\x18\x03 \x01(\x02\x12\x0e\n\x06p_term\x18\x04 \x01(\x02\x12\x0e\n\x06i_term\x18\x05 \x01(\x02\x12\x0e\n\x06\x64_term\x18\x06 \x01(\x02\x12\x0e\n\x06output\x18\x07 \x01(\x02\"n\n\x06Stream\x12.\n\taxis_info\x18\x01 \x01(\x0b\x32\x19.opcomms.intcomm.AxisInfoH\x00\x12,\n\x08pid_info\x18\x02 \x01(\x0b\x32\x18.opcomms.intcomm.PidInfoH\x00\x42\x06\n\x04\x64\x61ta\"\xc3\x01\n\x03\x41\x63k\x12\x11\n\tpacket_id\x18\x01 \x01(\r\x12&\n\x04\x63ode\x18\x02 \x01(\x0e\x32\x18.opcomms.intcomm.AckCode\x12\x38\n\x0b\x63onfig_data\x18\x03 \x01(\x0b\x32!.opcomms.intcomm.GimbalConfigDataH\x00\x12\x36\n\nstate_data\x18\x04 \x01(\x0b\x32 .opcomms.intcomm.GimbalStateDataH\x00\x42\x0f\n\rresponse_data\"\x97\x01\n\rIntcommPacket\x12+\n\x07\x63ommand\x18\x01 \x01(\x0b\x32\x18.opcomms.intcomm.CommandH\x00\x12)\n\x06stream\x18\x02 \x01(\x0b\x32\x17.opcomms.intcomm.StreamH\x00\x12#\n\x03\x61\x63k\x18\x03 \x01(\x0b\x32\x14.opcomms.intcomm.AckH\x00\x42\t\n\x07payload*5\n\x04\x41xis\x12\x0c\n\x08\x41XIS_PAN\x10\x00\x12\r\n\tAXIS_TILT\x10\x01\x12\x10\n\x0c\x41XIS_UNKNOWN\x10\x02*9\n\nGimbalMode\x12\x14\n\x10GIMBAL_MODE_FREE\x10\x00\x12\x15\n\x11GIMBAL_MODE_ARMED\x10\x01*L\n\x0eMotorDirection\x12\x10\n\x0cMOTOR_DIR_CW\x10\x00\x12\x11\n\rMOTOR_DIR_CCW\x10\x01\x12\x15\n\x11MOTOR_DIR_UNKNOWN\x10\x02*\x81\x01\n\x07\x41\x63kCode\x12\r\n\tSTATUS_OK\x10\x00\x12\x17\n\x13STATUS_INVALID_DATA\x10\x01\x12\x1b\n\x17STATUS_OPERATION_FAILED\x10\x02\x12\x18\n\x14STATUS_OUT_OF_LIMITS\x10\x03\x12\x17\n\x13STATUS_UNSET_LIMITS\x10\x04*\x99\x01\n\x0cSystemAction\x12\x12\n\x0e\x41\x43TION_UNKNOWN\x10\x00\x12\x16\n\x12\x41\x43TION_CONFIG_READ\x10\x01\x12\x16\n\x12\x41\x43TION_CONFIG_SAVE\x10\x02\x12\x16\n\x12\x41\x43TION_GIMBAL_READ\x10\x03\x12\x16\n\x12\x41\x43TION_GIMBAL_FREE\x10\x04\x12\x15\n\x11\x41\x43TION_GIMBAL_ARM\x10\x05\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\rintcomm.proto\x12\x0fopcomms.intcomm\"\x95\x02\n\tPidParams\x12\x0f\n\x02kp\x18\x01 \x01(\x02H\x00\x88\x01\x01\x12\x0f\n\x02ki\x18\x02 \x01(\x02H\x01\x88\x01\x01\x12\x0f\n\x02kd\x18\x03 \x01(\x02H\x02\x88\x01\x01\x12\x10\n\x03tau\x18\x04 \x01(\x02H\x03\x88\x01\x01\x12\x18\n\x0bout_lim_min\x18\x05 \x01(\x02H\x04\x88\x01\x01\x12\x18\n\x0bout_lim_max\x18\x06 \x01(\x02H\x05\x88\x01\x01\x12\x18\n\x0bint_lim_min\x18\x07 \x01(\x02H\x06\x88\x01\x01\x12\x18\n\x0bint_lim_max\x18\x08 \x01(\x02H\x07\x88\x01\x01\x42\x05\n\x03_kpB\x05\n\x03_kiB\x05\n\x03_kdB\x06\n\x04_tauB\x0e\n\x0c_out_lim_minB\x0e\n\x0c_out_lim_maxB\x0e\n\x0c_int_lim_minB\x0e\n\x0c_int_lim_max\"F\n\nAxisLimits\x12\x13\n\x0blower_limit\x18\x01 \x01(\x02\x12\x13\n\x0bupper_limit\x18\x02 \x01(\x02\x12\x0e\n\x06is_set\x18\x03 \x01(\x08\"m\n\x10GimbalConfigData\x12+\n\x07pan_pid\x18\x01 \x01(\x0b\x32\x1a.opcomms.intcomm.PidParams\x12,\n\x08tilt_pid\x18\x02 \x01(\x0b\x32\x1a.opcomms.intcomm.PidParams\"\xed\x01\n\x0fGimbalStateData\x12)\n\x04mode\x18\x01 \x01(\x0e\x32\x1b.opcomms.intcomm.GimbalMode\x12\x1b\n\x13saved_configuration\x18\x02 \x01(\x08\x12\x14\n\x0cpan_setpoint\x18\x03 \x01(\x02\x12\x19\n\x11pan_current_angle\x18\x04 \x01(\x02\x12/\n\npan_limits\x18\x05 \x01(\x0b\x32\x1b.opcomms.intcomm.AxisLimits\x12\x18\n\x10streaming_global\x18\x06 \x01(\x08\x12\x16\n\x0estream_rate_hz\x18\x07 \x01(\r\"A\n\x0fHealthStateData\x12\x17\n\x0f\x61\x63tive_warnings\x18\x01 \x01(\r\x12\x15\n\ractive_faults\x18\x02 \x01(\r\"\xd5\x01\n\rStreamCommand\x12\x1d\n\x10global_streaming\x18\x01 \x01(\x08H\x00\x88\x01\x01\x12\x1b\n\x0estream_rate_hz\x18\x02 \x01(\rH\x01\x88\x01\x01\x12\x1c\n\x0fpan_axis_stream\x18\x03 \x01(\x08H\x02\x88\x01\x01\x12\x1b\n\x0epan_pid_stream\x18\x04 \x01(\x08H\x03\x88\x01\x01\x42\x13\n\x11_global_streamingB\x11\n\x0f_stream_rate_hzB\x12\n\x10_pan_axis_streamB\x11\n\x0f_pan_pid_stream\"H\n\x0fSetpointCommand\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12\x10\n\x08setpoint\x18\x02 \x01(\x02\"`\n\rPidSetCommand\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12*\n\x06params\x18\x02 \x01(\x0b\x32\x1a.opcomms.intcomm.PidParams\"7\n\x10PidRevertCommand\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\"\xcf\x02\n\x07\x43ommand\x12\x11\n\tpacket_id\x18\x01 \x01(\r\x12\x38\n\x0estream_command\x18\x02 \x01(\x0b\x32\x1e.opcomms.intcomm.StreamCommandH\x00\x12\x36\n\rsystem_action\x18\x03 \x01(\x0e\x32\x1d.opcomms.intcomm.SystemActionH\x00\x12<\n\x10setpoint_command\x18\x04 \x01(\x0b\x32 .opcomms.intcomm.SetpointCommandH\x00\x12\x39\n\x0fpid_set_command\x18\x05 \x01(\x0b\x32\x1e.opcomms.intcomm.PidSetCommandH\x00\x12?\n\x12pid_revert_command\x18\x06 \x01(\x0b\x32!.opcomms.intcomm.PidRevertCommandH\x00\x42\x05\n\x03\x63md\"\x89\x01\n\x08\x41xisInfo\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12\x11\n\tangle_deg\x18\x02 \x01(\x02\x12\x32\n\tmotor_dir\x18\x03 \x01(\x0e\x32\x1f.opcomms.intcomm.MotorDirection\x12\x11\n\tmotor_pwm\x18\x04 \x01(\r\"\x92\x01\n\x07PidInfo\x12#\n\x04\x61xis\x18\x01 \x01(\x0e\x32\x15.opcomms.intcomm.Axis\x12\x10\n\x08setpoint\x18\x02 \x01(\x02\x12\x10\n\x08measured\x18\x03 \x01(\x02\x12\x0e\n\x06p_term\x18\x04 \x01(\x02\x12\x0e\n\x06i_term\x18\x05 \x01(\x02\x12\x0e\n\x06\x64_term\x18\x06 \x01(\x02\x12\x0e\n\x06output\x18\x07 \x01(\x02\"m\n\x0b\x46\x61ultReport\x12\x17\n\x0f\x61\x63tive_warnings\x18\x01 \x01(\r\x12\x15\n\ractive_faults\x18\x02 \x01(\r\x12\x17\n\x0fraised_warnings\x18\x03 \x01(\r\x12\x15\n\rraised_faults\x18\x04 \x01(\r\"\xa4\x01\n\x06Stream\x12.\n\taxis_info\x18\x01 \x01(\x0b\x32\x19.opcomms.intcomm.AxisInfoH\x00\x12,\n\x08pid_info\x18\x02 \x01(\x0b\x32\x18.opcomms.intcomm.PidInfoH\x00\x12\x34\n\x0c\x66\x61ult_report\x18\x03 \x01(\x0b\x32\x1c.opcomms.intcomm.FaultReportH\x00\x42\x06\n\x04\x64\x61ta\"\xfc\x01\n\x03\x41\x63k\x12\x11\n\tpacket_id\x18\x01 \x01(\r\x12&\n\x04\x63ode\x18\x02 \x01(\x0e\x32\x18.opcomms.intcomm.AckCode\x12\x38\n\x0b\x63onfig_data\x18\x03 \x01(\x0b\x32!.opcomms.intcomm.GimbalConfigDataH\x00\x12\x36\n\nstate_data\x18\x04 \x01(\x0b\x32 .opcomms.intcomm.GimbalStateDataH\x00\x12\x37\n\x0bhealth_data\x18\x05 \x01(\x0b\x32 .opcomms.intcomm.HealthStateDataH\x00\x42\x0f\n\rresponse_data\"\x97\x01\n\rIntcommPacket\x12+\n\x07\x63ommand\x18\x01 \x01(\x0b\x32\x18.opcomms.intcomm.CommandH\x00\x12)\n\x06stream\x18\x02 \x01(\x0b\x32\x17.opcomms.intcomm.StreamH\x00\x12#\n\x03\x61\x63k\x18\x03 \x01(\x0b\x32\x14.opcomms.intcomm.AckH\x00\x42\t\n\x07payload*\x19\n\x04\x41xis\x12\x07\n\x03PAN\x10\x00\x12\x08\n\x04TILT\x10\x01*-\n\nGimbalMode\x12\x08\n\x04\x46REE\x10\x00\x12\n\n\x06HOMING\x10\x01\x12\t\n\x05\x41RMED\x10\x02*t\n\x0bHomingPhase\x12\x08\n\x04IDLE\x10\x00\x12\x0e\n\nSEEK_LOWER\x10\x01\x12\x0f\n\x0b\x43LEAR_LOWER\x10\x02\x12\x0e\n\nSEEK_UPPER\x10\x03\x12\x0f\n\x0b\x43LEAR_UPPER\x10\x04\x12\x0f\n\x0bSEEK_MIDDLE\x10\x05\x12\x08\n\x04\x44ONE\x10\x06*!\n\x0eMotorDirection\x12\x06\n\x02\x43W\x10\x00\x12\x07\n\x03\x43\x43W\x10\x01*q\n\x07\x41\x63kCode\x12\x06\n\x02OK\x10\x00\x12\x10\n\x0cINVALID_DATA\x10\x01\x12\x14\n\x10OPERATION_FAILED\x10\x02\x12\x11\n\rOUT_OF_LIMITS\x10\x03\x12\x10\n\x0cUNSET_LIMITS\x10\x04\x12\x11\n\rFAULTS_ACTIVE\x10\x05*\x80\x01\n\x0cSystemAction\x12\x0b\n\x07UNKNOWN\x10\x00\x12\x0f\n\x0b\x43ONFIG_READ\x10\x01\x12\x0f\n\x0b\x43ONFIG_SAVE\x10\x02\x12\x0f\n\x0bGIMBAL_READ\x10\x03\x12\x0f\n\x0bGIMBAL_FREE\x10\x04\x12\x0e\n\nGIMBAL_ARM\x10\x05\x12\x0f\n\x0bHEALTH_READ\x10\x06*\x81\x01\n\nWarningBit\x12\x0f\n\x0bPAN_MAG_LOW\x10\x00\x12\x10\n\x0cPAN_MAG_HIGH\x10\x01\x12\x10\n\x0cTILT_MAG_LOW\x10\x02\x12\x11\n\rTILT_MAG_HIGH\x10\x03\x12\x16\n\x12\x45NCODER_READ_RETRY\x10\x04\x12\x13\n\x0fWATCHDOG_REBOOT\x10\x05*\xbf\x01\n\x08\x46\x61ultBit\x12\x13\n\x0fPAN_LOWER_LIMIT\x10\x00\x12\x13\n\x0fPAN_UPPER_LIMIT\x10\x01\x12\x14\n\x10TILT_LOWER_LIMIT\x10\x02\x12\x14\n\x10TILT_UPPER_LIMIT\x10\x03\x12\x14\n\x10PAN_ENCODER_FAIL\x10\x04\x12\x15\n\x11TILT_ENCODER_FAIL\x10\x05\x12\x18\n\x14HEALTH_MANAGER_STALL\x10\x06\x12\x16\n\x12\x43ONTROL_LOOP_STALL\x10\x07\x62\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'intcomm_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
   DESCRIPTOR._loaded_options = None
-  _globals['_AXIS']._serialized_start=2273
-  _globals['_AXIS']._serialized_end=2326
-  _globals['_GIMBALMODE']._serialized_start=2328
-  _globals['_GIMBALMODE']._serialized_end=2385
-  _globals['_MOTORDIRECTION']._serialized_start=2387
-  _globals['_MOTORDIRECTION']._serialized_end=2463
-  _globals['_ACKCODE']._serialized_start=2466
-  _globals['_ACKCODE']._serialized_end=2595
-  _globals['_SYSTEMACTION']._serialized_start=2598
-  _globals['_SYSTEMACTION']._serialized_end=2751
+  _globals['_AXIS']._serialized_start=2563
+  _globals['_AXIS']._serialized_end=2588
+  _globals['_GIMBALMODE']._serialized_start=2590
+  _globals['_GIMBALMODE']._serialized_end=2635
+  _globals['_HOMINGPHASE']._serialized_start=2637
+  _globals['_HOMINGPHASE']._serialized_end=2753
+  _globals['_MOTORDIRECTION']._serialized_start=2755
+  _globals['_MOTORDIRECTION']._serialized_end=2788
+  _globals['_ACKCODE']._serialized_start=2790
+  _globals['_ACKCODE']._serialized_end=2903
+  _globals['_SYSTEMACTION']._serialized_start=2906
+  _globals['_SYSTEMACTION']._serialized_end=3034
+  _globals['_WARNINGBIT']._serialized_start=3037
+  _globals['_WARNINGBIT']._serialized_end=3166
+  _globals['_FAULTBIT']._serialized_start=3169
+  _globals['_FAULTBIT']._serialized_end=3360
   _globals['_PIDPARAMS']._serialized_start=35
   _globals['_PIDPARAMS']._serialized_end=312
   _globals['_AXISLIMITS']._serialized_start=314
@@ -49,24 +55,28 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_GIMBALCONFIGDATA']._serialized_end=495
   _globals['_GIMBALSTATEDATA']._serialized_start=498
   _globals['_GIMBALSTATEDATA']._serialized_end=735
-  _globals['_STREAMCOMMAND']._serialized_start=738
-  _globals['_STREAMCOMMAND']._serialized_end=951
-  _globals['_SETPOINTCOMMAND']._serialized_start=953
-  _globals['_SETPOINTCOMMAND']._serialized_end=1025
-  _globals['_PIDSETCOMMAND']._serialized_start=1027
-  _globals['_PIDSETCOMMAND']._serialized_end=1123
-  _globals['_PIDREVERTCOMMAND']._serialized_start=1125
-  _globals['_PIDREVERTCOMMAND']._serialized_end=1180
-  _globals['_COMMAND']._serialized_start=1183
-  _globals['_COMMAND']._serialized_end=1518
-  _globals['_AXISINFO']._serialized_start=1521
-  _globals['_AXISINFO']._serialized_end=1658
-  _globals['_PIDINFO']._serialized_start=1661
-  _globals['_PIDINFO']._serialized_end=1807
-  _globals['_STREAM']._serialized_start=1809
-  _globals['_STREAM']._serialized_end=1919
-  _globals['_ACK']._serialized_start=1922
-  _globals['_ACK']._serialized_end=2117
-  _globals['_INTCOMMPACKET']._serialized_start=2120
-  _globals['_INTCOMMPACKET']._serialized_end=2271
+  _globals['_HEALTHSTATEDATA']._serialized_start=737
+  _globals['_HEALTHSTATEDATA']._serialized_end=802
+  _globals['_STREAMCOMMAND']._serialized_start=805
+  _globals['_STREAMCOMMAND']._serialized_end=1018
+  _globals['_SETPOINTCOMMAND']._serialized_start=1020
+  _globals['_SETPOINTCOMMAND']._serialized_end=1092
+  _globals['_PIDSETCOMMAND']._serialized_start=1094
+  _globals['_PIDSETCOMMAND']._serialized_end=1190
+  _globals['_PIDREVERTCOMMAND']._serialized_start=1192
+  _globals['_PIDREVERTCOMMAND']._serialized_end=1247
+  _globals['_COMMAND']._serialized_start=1250
+  _globals['_COMMAND']._serialized_end=1585
+  _globals['_AXISINFO']._serialized_start=1588
+  _globals['_AXISINFO']._serialized_end=1725
+  _globals['_PIDINFO']._serialized_start=1728
+  _globals['_PIDINFO']._serialized_end=1874
+  _globals['_FAULTREPORT']._serialized_start=1876
+  _globals['_FAULTREPORT']._serialized_end=1985
+  _globals['_STREAM']._serialized_start=1988
+  _globals['_STREAM']._serialized_end=2152
+  _globals['_ACK']._serialized_start=2155
+  _globals['_ACK']._serialized_end=2407
+  _globals['_INTCOMMPACKET']._serialized_start=2410
+  _globals['_INTCOMMPACKET']._serialized_end=2561
 # @@protoc_insertion_point(module_scope)

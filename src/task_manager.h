@@ -19,7 +19,7 @@
 #define PRIORITY_USB             5
 #define PRIORITY_COMMS_RX        4
 #define PRIORITY_COMMS_TX        3
-#define PRIORITY_HEALTH_MANAGER  3
+#define PRIORITY_HEALTH_MANAGER  6  // Above all comms, so faults disarm promptly
 #define PRIORITY_COMMS_PROCESS   2
 #define PRIORITY_STREAM          1
 
@@ -36,7 +36,7 @@
 // Queue lengths
 #define RX_QUEUE_LEN     8
 #define TX_QUEUE_LEN     16
-#define FAULT_QUEUE_LEN  8
+#define FAULT_QUEUE_LEN  32
 
 void task_manager_init(gimbal_t *gimbal);
 

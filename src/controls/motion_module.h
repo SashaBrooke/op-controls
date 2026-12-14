@@ -7,16 +7,15 @@
 typedef struct {
     float          target_raw;
     bool           drive_enabled;
-    homing_phase_e homing_phase;
+    opcomms_intcomm_HomingPhase homing_phase;
 } motion_plan_t;
 
 void motion_module_init(void);
 
 motion_plan_t motion_module_step(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     const axis_control_input_t *cmd,
-    bool limit_fault_latched,
-    bool sensor_healthy,
+    bool fault_active,
     bool at_lower_limit,
     bool at_upper_limit,
     float measured_raw,

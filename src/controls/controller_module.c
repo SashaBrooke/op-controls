@@ -4,7 +4,6 @@
 #include "hardware/pwm.h"
 
 #include "controls/controller_module.h"
-#include "sensors/as5600.h"
 #include "hardware_configuration.h"
 
 typedef struct {
@@ -13,17 +12,19 @@ typedef struct {
     bool             initialized;
 } controller_axis_state_t;
 
-static controller_axis_state_t s_ctrl_state[GIMBAL_AXIS_COUNT] = {0};
+static controller_axis_state_t s_ctrl_state[_opcomms_intcomm_Axis_ARRAYSIZE] = {0};
 
-static void write_motor_outputs(gimbal_axis_e axis, uint8_t dir, uint16_t pwm) {
-    if (axis == GIMBAL_AXIS_PAN) {
-        gpio_put(PAN_MOTOR_DIR_PIN, dir);
+static void write_motor_outputs(opcomms_intcomm_Axis axis,
+                                opcomms_intcomm_MotorDirection dir,
+                                uint16_t pwm) {
+    if (axis == opcomms_intcomm_Axis_PAN) {
+        gpio_put(PAN_MOTOR_DIR_PIN, dir == opcomms_intcomm_MotorDirection_CCW);  // CCW drives the pin HIGH
         pwm_set_gpio_level(PAN_PWM_PIN, pwm);
     }
 }
 
 void controller_module_init(gimbal_t *gimbal) {
-    for (size_t i = 0; i < GIMBAL_AXIS_COUNT; i++) {
+    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
         pid_params_t params = (gimbal != NULL) ? gimbal->config.pan_pid_params : (pid_params_t){0};
         s_ctrl_state[i] = (controller_axis_state_t){
             .pid = pid_setup(params, GIMBAL_360_ROM),
@@ -34,7 +35,7 @@ void controller_module_init(gimbal_t *gimbal) {
 }
 
 controller_actuation_t controller_module_step(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     gimbal_t *gimbal,
     const axis_control_input_t *cmd,
     float measured_raw,
@@ -43,7 +44,7 @@ controller_actuation_t controller_module_step(
     float dt_sec
 ) {
     controller_actuation_t out = {0};
-    if (axis >= GIMBAL_AXIS_COUNT || cmd == NULL) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE || cmd == NULL) {
         return out;
     }
 
@@ -61,7 +62,7 @@ controller_actuation_t controller_module_step(
 
     if (!drive_enabled) {
         pid_reset(&st->pid);
-        write_motor_outputs(axis, 0, 0);
+        write_motor_outputs(axis, opcomms_intcomm_MotorDirection_CW, 0);
         out.p_term = st->pid.proportional;
         out.i_term = st->pid.integrator;
         out.d_term = st->pid.differentiator;
@@ -78,7 +79,9 @@ controller_actuation_t controller_module_step(
         dt_sec
     );
 
-    uint8_t dir = (pid_out > 0.0f) ? AS5600_CLOCK_WISE : AS5600_COUNTERCLOCK_WISE;
+    opcomms_intcomm_MotorDirection dir = (pid_out > 0.0f)
+        ? opcomms_intcomm_MotorDirection_CW
+        : opcomms_intcomm_MotorDirection_CCW;
     uint16_t pwm = (uint16_t)fabsf(pid_out);
     write_motor_outputs(axis, dir, pwm);
 

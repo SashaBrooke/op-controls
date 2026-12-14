@@ -27,7 +27,7 @@ void comm_process_task(void *pvParameters) {
 
                 // Refresh current encoder position from latest Core 1 telemetry snapshot
                 if (xQueuePeek(ctx->controlOutputQueue, &latest_out, 0) == pdTRUE) {
-                    ctx->gimbal->state.pan_position = latest_out.axes[GIMBAL_AXIS_PAN].measured_raw;
+                    ctx->gimbal->state.pan_position = latest_out.axes[opcomms_intcomm_Axis_PAN].measured_raw;
                 }
 
                 command_dispatch(&cmd, ctx->gimbal, &ack);
@@ -36,13 +36,13 @@ void comm_process_task(void *pvParameters) {
                 control_input_t ctrl_in = {0};
                 xQueuePeek(ctx->controlCmdQueue, &ctrl_in, 0);
 
-                ctrl_in.axes[GIMBAL_AXIS_PAN] = (axis_control_input_t){
+                ctrl_in.axes[opcomms_intcomm_Axis_PAN] = (axis_control_input_t){
                     .mode            = ctx->gimbal->state.gimbal_mode,
                     .setpoint_raw    = ctx->gimbal->state.pan_position_setpoint,
                     .lower_limit_raw = ctx->gimbal->state.pan_lower_limit,
                     .upper_limit_raw = ctx->gimbal->state.pan_upper_limit,
                     .pid_params      = ctx->gimbal->state.pan_pid_params,
-                    .motion_params   = ctrl_in.axes[GIMBAL_AXIS_PAN].motion_params,
+                    .motion_params   = ctrl_in.axes[opcomms_intcomm_Axis_PAN].motion_params,
                     .params_version  = ctx->gimbal->state.params_version,
                 };
                 xQueueOverwrite(ctx->controlCmdQueue, &ctrl_in);

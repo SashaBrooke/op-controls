@@ -6,46 +6,47 @@
 
 typedef struct {
     bool     fault_latched;
-    uint32_t latched_mask;
-    uint32_t prev_mask;
+    uint32_t latched_fault_mask;
+    uint32_t sent_fault_mask;
+    uint32_t unsent_raised;
 } limit_axis_state_t;
 
-static limit_axis_state_t s_limit_state[GIMBAL_AXIS_COUNT] = {0};
+static limit_axis_state_t s_limit_state[_opcomms_intcomm_Axis_ARRAYSIZE] = {0};
 
-static void read_axis_limit_switches(gimbal_axis_e axis, bool *out_lower, bool *out_upper) {
+static void read_axis_limit_switches(opcomms_intcomm_Axis axis, bool *out_lower, bool *out_upper) {
     *out_lower = false;
     *out_upper = false;
 
-    if (axis == GIMBAL_AXIS_PAN) {
+    if (axis == opcomms_intcomm_Axis_PAN) {
         *out_lower = !gpio_get(PAN_LOWER_LIMIT_PIN);
         *out_upper = !gpio_get(PAN_UPPER_LIMIT_PIN);
     }
 }
 
-static uint32_t axis_lower_bit(gimbal_axis_e axis) {
-    if (axis == GIMBAL_AXIS_PAN) {
-        return (uint32_t)FAULT_BIT_PAN_LOWER_LIMIT;
+static uint32_t axis_lower_bit(opcomms_intcomm_Axis axis) {
+    if (axis == opcomms_intcomm_Axis_PAN) {
+        return fault_bit_mask(opcomms_intcomm_FaultBit_PAN_LOWER_LIMIT);
     }
-    if (axis == GIMBAL_AXIS_TILT) {
-        return (uint32_t)FAULT_BIT_TILT_LOWER_LIMIT;
+    if (axis == opcomms_intcomm_Axis_TILT) {
+        return fault_bit_mask(opcomms_intcomm_FaultBit_TILT_LOWER_LIMIT);
     }
     return 0U;
 }
 
-static uint32_t axis_upper_bit(gimbal_axis_e axis) {
-    if (axis == GIMBAL_AXIS_PAN) {
-        return (uint32_t)FAULT_BIT_PAN_UPPER_LIMIT;
+static uint32_t axis_upper_bit(opcomms_intcomm_Axis axis) {
+    if (axis == opcomms_intcomm_Axis_PAN) {
+        return fault_bit_mask(opcomms_intcomm_FaultBit_PAN_UPPER_LIMIT);
     }
-    if (axis == GIMBAL_AXIS_TILT) {
-        return (uint32_t)FAULT_BIT_TILT_UPPER_LIMIT;
+    if (axis == opcomms_intcomm_Axis_TILT) {
+        return fault_bit_mask(opcomms_intcomm_FaultBit_TILT_UPPER_LIMIT);
     }
     return 0U;
 }
 
 static uint32_t detect_new_limit_fault_mask(
-    gimbal_axis_e axis,
-    gimbal_mode_e mode,
-    homing_phase_e homing_phase,
+    opcomms_intcomm_Axis axis,
+    opcomms_intcomm_GimbalMode mode,
+    opcomms_intcomm_HomingPhase homing_phase,
     bool at_lower,
     bool at_upper
 ) {
@@ -53,17 +54,17 @@ static uint32_t detect_new_limit_fault_mask(
     uint32_t lower_bit = axis_lower_bit(axis);
     uint32_t upper_bit = axis_upper_bit(axis);
 
-    if (mode == GIMBAL_MODE_ARMED) {
+    if (mode == opcomms_intcomm_GimbalMode_ARMED) {
         if (at_lower) {
             mask |= lower_bit;
         }
         if (at_upper) {
             mask |= upper_bit;
         }
-    } else if (mode == GIMBAL_MODE_HOMING) {
-        if (homing_phase == HOMING_PHASE_SEEK_LOWER && at_upper) {
+    } else if (mode == opcomms_intcomm_GimbalMode_HOMING) {
+        if (homing_phase == opcomms_intcomm_HomingPhase_SEEK_LOWER && at_upper) {
             mask |= upper_bit;
-        } else if (homing_phase == HOMING_PHASE_SEEK_UPPER && at_lower) {
+        } else if (homing_phase == opcomms_intcomm_HomingPhase_SEEK_UPPER && at_lower) {
             mask |= lower_bit;
         }
     }
@@ -72,56 +73,67 @@ static uint32_t detect_new_limit_fault_mask(
 }
 
 void limit_module_init(void) {
-    for (size_t i = 0; i < GIMBAL_AXIS_COUNT; i++) {
+    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
         s_limit_state[i] = (limit_axis_state_t){
             .fault_latched = false,
-            .latched_mask = 0U,
-            .prev_mask = 0U,
+            .latched_fault_mask = 0U,
+            .sent_fault_mask = 0U,
+            .unsent_raised = 0U,
         };
     }
 }
 
+void limit_module_fault_sent(opcomms_intcomm_Axis axis, const fault_event_t *evt) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE || evt == NULL) {
+        return;
+    }
+    s_limit_state[axis].sent_fault_mask = evt->fault_mask;
+    s_limit_state[axis].unsent_raised = 0U;
+}
+
 limit_status_t limit_module_step(
-    gimbal_axis_e axis,
-    gimbal_mode_e mode,
-    homing_phase_e homing_phase,
+    opcomms_intcomm_Axis axis,
+    opcomms_intcomm_GimbalMode mode,
+    opcomms_intcomm_HomingPhase homing_phase,
     uint64_t now_us
 ) {
     limit_status_t status = {0};
-    if (axis >= GIMBAL_AXIS_COUNT) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE) {
         return status;
     }
 
     limit_axis_state_t *st = &s_limit_state[axis];
     read_axis_limit_switches(axis, &status.at_lower, &status.at_upper);
 
-    if (mode == GIMBAL_MODE_FREE) {
+    if (mode == opcomms_intcomm_GimbalMode_FREE) {
         st->fault_latched = false;
-        st->latched_mask = 0U;
+        st->latched_fault_mask = 0U;
     } else {
         uint32_t triggered = detect_new_limit_fault_mask(
             axis, mode, homing_phase, status.at_lower, status.at_upper
         );
         if (triggered != 0U) {
             st->fault_latched = true;
-            st->latched_mask |= triggered;
+            st->latched_fault_mask |= triggered;
         }
     }
 
-    uint32_t curr_mask = st->fault_latched ? st->latched_mask : 0U;
+    uint32_t curr_fault_mask = st->fault_latched ? st->latched_fault_mask : 0U;
 
     status.fault_latched = st->fault_latched;
-    status.active_mask = curr_mask;
+    status.fault_mask = curr_fault_mask;
 
-    if (curr_mask != st->prev_mask) {
-        st->prev_mask = curr_mask;
+    // Remember anything raised until it is queued, even if it clears first
+    st->unsent_raised |= curr_fault_mask & ~st->sent_fault_mask;
+
+    if (curr_fault_mask != st->sent_fault_mask || st->unsent_raised != 0U) {
         status.mask_changed = true;
         status.fault = (fault_event_t){
-            .timestamp_us    = now_us,
-            .source          = FAULT_SOURCE_CONTROL,
-            .active_mask     = curr_mask,
-            .severity        = fault_severity_from_mask(curr_mask),
-            .requires_disarm = fault_mask_has_faults(curr_mask),
+            .timestamp_us = now_us,
+            .source       = FAULT_SOURCE_CONTROL,
+            .axis         = axis,
+            .fault_mask   = curr_fault_mask,
+            .raised_fault_mask = st->unsent_raised,
         };
     }
 

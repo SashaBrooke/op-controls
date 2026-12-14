@@ -67,6 +67,9 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         ${FW_SOURCE_DIR}/gimbal/gimbal_engine.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
         ${FW_SOURCE_DIR}/gimbal/gimbal.c
+        ${FW_SOURCE_DIR}/health/health_monitor.c
+        ${FW_SOURCE_DIR}/health/motor_watchdog.c
+        ${FW_SOURCE_DIR}/health/stall_detection.c
         ${FW_SOURCE_DIR}/sensors/as5600.c
         ${FW_SOURCE_DIR}/tasks/comm_process_task.c
         ${FW_SOURCE_DIR}/tasks/comm_rx_task.c
@@ -97,6 +100,7 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         hardware_flash
         hardware_sync
         hardware_timer
+        hardware_watchdog
         tinyusb_device
         tinyusb_board
         FreeRTOS-Kernel-Heap4
@@ -199,6 +203,41 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
         ${FW_SOURCE_DIR}/controls/pid.c
         ${FW_SOURCE_DIR}/utils/rotary_utils.c
+        ${FW_SOURCE_DIR}/health/health_monitor.c
+    )
+
+    add_unity_test(test_comms_wire
+        ${TEST_SOURCE_DIR}/test_comms_wire.c
+        ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
+        ${TEST_SOURCE_DIR}/mocks/mock_gimbal_configuration.c
+        ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/comms/packet.c
+        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
+        ${FW_SOURCE_DIR}/controls/pid.c
+        ${FW_SOURCE_DIR}/utils/rotary_utils.c
+        ${FW_SOURCE_DIR}/health/health_monitor.c
+    )
+
+    add_unity_test(test_limit_module
+        ${TEST_SOURCE_DIR}/test_limit_module.c
+        ${FW_SOURCE_DIR}/controls/limit_module.c
+    )
+
+    add_unity_test(test_sensor_module
+        ${TEST_SOURCE_DIR}/test_sensor_module.c
+        ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
+        ${FW_SOURCE_DIR}/controls/sensor_module.c
+    )
+
+    add_unity_test(test_stall_detection
+        ${TEST_SOURCE_DIR}/test_stall_detection.c
+        ${FW_SOURCE_DIR}/health/stall_detection.c
+    )
+
+    add_unity_test(test_health_monitor
+        ${TEST_SOURCE_DIR}/test_health_monitor.c
+        ${FW_SOURCE_DIR}/health/health_monitor.c
     )
 else()
     message(WARNING "Unknown TARGET_GROUP: ${TARGET_GROUP}")

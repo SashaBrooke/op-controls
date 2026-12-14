@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "intcomm.pb.h"
 #include "controls/pid.h"
 
 // Gimbal range of motion (ROM)
@@ -14,16 +15,6 @@
 #define GIMBAL_MAX_STREAM_RATE_HZ  200
 
 /**
- * @enum gimbal_mode_e
- * @brief Operational modes for the gimbal.
- */
-typedef enum {
-    GIMBAL_MODE_FREE,
-    GIMBAL_MODE_HOMING,
-    GIMBAL_MODE_ARMED,
-} gimbal_mode_e;
-
-/**
  * @struct gimbal_state_t
  * @brief Represents the runtime state of the gimbal.
  */
@@ -32,7 +23,7 @@ typedef struct {
     bool saved_configuration;
 
     // Operational mode
-    gimbal_mode_e gimbal_mode;
+    opcomms_intcomm_GimbalMode gimbal_mode;
 
     // Axis information (raw encoder units)
     float pan_position;
@@ -44,7 +35,7 @@ typedef struct {
 
     // Axis motor information
     uint16_t pan_motor_pwm;
-    uint8_t pan_motor_dir;
+    opcomms_intcomm_MotorDirection pan_motor_dir;
 
     // Axis soft limits (raw encoder units)
     float pan_lower_limit; // TODO: limit_t struct

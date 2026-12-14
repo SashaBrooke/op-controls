@@ -9,7 +9,7 @@
 #include "controls/control_types.h"
 
 typedef struct {
-    uint8_t  motor_dir;
+    opcomms_intcomm_MotorDirection motor_dir;
     uint16_t motor_pwm;
     float    p_term;
     float    i_term;
@@ -20,7 +20,7 @@ typedef struct {
 void controller_module_init(gimbal_t *gimbal);
 
 controller_actuation_t controller_module_step(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     gimbal_t *gimbal,
     const axis_control_input_t *cmd,
     float measured_raw,

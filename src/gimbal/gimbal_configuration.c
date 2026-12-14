@@ -12,6 +12,7 @@
 #include "hardware/sync.h"
 
 #include "gimbal_configuration.h"
+#include "health/motor_watchdog.h"
 #include "sensors/as5600.h"
 #include "utils/time_utils.h"
 #include "software_configuration.h"
@@ -109,7 +110,9 @@ void save_gimbal_configuration(gimbal_configuration_t *config) {
     };
 
     // Safely locks out Core 0 under FreeRTOS SMP, disables IRQs, writes flash, and restores
+    motor_watchdog_begin_flash_write();
     flash_safe_execute(flash_write_worker, &args, UINT32_MAX);
+    motor_watchdog_end_flash_write();
 
     free(buffer);
 }

@@ -5,13 +5,14 @@
 typedef struct {
     float    last_valid_raw;
     bool     has_valid_sample;
-    uint32_t prev_mask;
+    uint32_t sent_fault_mask;
+    uint32_t unsent_raised;
 } sensor_axis_state_t;
 
-static sensor_axis_state_t s_sensor_state[GIMBAL_AXIS_COUNT] = {0};
+static sensor_axis_state_t s_sensor_state[_opcomms_intcomm_Axis_ARRAYSIZE] = {0};
 
 static bool read_encoder_sample(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     gimbal_t *gimbal,
     int32_t *out_raw_angle,
     bool *out_read_ok
@@ -19,7 +20,7 @@ static bool read_encoder_sample(
     *out_read_ok = false;
     *out_raw_angle = 0;
 
-    if (axis == GIMBAL_AXIS_PAN) {
+    if (axis == opcomms_intcomm_Axis_PAN) {
         int32_t raw = as5600_get_raw_angle(&gimbal->engine.pan_encoder);
         if (raw < 0) {
             return false;
@@ -32,37 +33,46 @@ static bool read_encoder_sample(
     return true;
 }
 
-static uint32_t build_encoder_mask(gimbal_axis_e axis, bool read_ok) {
-    uint32_t curr_mask = 0U;
+static uint32_t build_encoder_fault_mask(opcomms_intcomm_Axis axis, bool read_ok) {
+    uint32_t curr_fault_mask = 0U;
 
     if (!read_ok) {
-        if (axis == GIMBAL_AXIS_PAN) {
-            curr_mask |= (uint32_t)FAULT_BIT_PAN_ENCODER_FAIL;
-        } else if (axis == GIMBAL_AXIS_TILT) {
-            curr_mask |= (uint32_t)FAULT_BIT_TILT_ENCODER_FAIL;
+        if (axis == opcomms_intcomm_Axis_PAN) {
+            curr_fault_mask |= fault_bit_mask(opcomms_intcomm_FaultBit_PAN_ENCODER_FAIL);
+        } else if (axis == opcomms_intcomm_Axis_TILT) {
+            curr_fault_mask |= fault_bit_mask(opcomms_intcomm_FaultBit_TILT_ENCODER_FAIL);
         }
     }
 
-    return curr_mask;
+    return curr_fault_mask;
 }
 
 void sensor_module_init(void) {
-    for (size_t i = 0; i < GIMBAL_AXIS_COUNT; i++) {
+    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
         s_sensor_state[i] = (sensor_axis_state_t){
             .last_valid_raw = 0.0f,
             .has_valid_sample = false,
-            .prev_mask = 0U,
+            .sent_fault_mask = 0U,
+            .unsent_raised = 0U,
         };
     }
 }
 
+void sensor_module_fault_sent(opcomms_intcomm_Axis axis, const fault_event_t *evt) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE || evt == NULL) {
+        return;
+    }
+    s_sensor_state[axis].sent_fault_mask = evt->fault_mask;
+    s_sensor_state[axis].unsent_raised = 0U;
+}
+
 sensor_reading_t sensor_module_step(
-    gimbal_axis_e axis,
+    opcomms_intcomm_Axis axis,
     gimbal_t *gimbal,
     uint64_t now_us
 ) {
     sensor_reading_t out = {0};
-    if (axis >= GIMBAL_AXIS_COUNT || gimbal == NULL) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE || gimbal == NULL) {
         return out;
     }
 
@@ -79,19 +89,21 @@ sensor_reading_t sensor_module_step(
 
     out.raw_angle = st->last_valid_raw;
 
-    uint32_t curr_mask = build_encoder_mask(axis, read_ok);
-    out.active_mask = curr_mask;
-    out.healthy = !fault_mask_has_faults(curr_mask);
+    uint32_t curr_fault_mask = build_encoder_fault_mask(axis, read_ok);
+    out.fault_mask = curr_fault_mask;
+    out.healthy = (curr_fault_mask == 0U);
 
-    if (curr_mask != st->prev_mask) {
-        st->prev_mask = curr_mask;
+    // Remember anything raised until it is queued, even if it clears first
+    st->unsent_raised |= curr_fault_mask & ~st->sent_fault_mask;
+
+    if (curr_fault_mask != st->sent_fault_mask || st->unsent_raised != 0U) {
         out.mask_changed = true;
         out.fault = (fault_event_t){
-            .timestamp_us    = now_us,
-            .source          = FAULT_SOURCE_ENCODER,
-            .active_mask     = curr_mask,
-            .severity        = fault_severity_from_mask(curr_mask),
-            .requires_disarm = fault_mask_has_faults(curr_mask),
+            .timestamp_us = now_us,
+            .source       = FAULT_SOURCE_ENCODER,
+            .axis         = axis,
+            .fault_mask   = curr_fault_mask,
+            .raised_fault_mask = st->unsent_raised,
         };
     }
 

@@ -70,3 +70,12 @@ bool proto_encode_pid_stream(opcomms_intcomm_Axis axis, float setpoint, float me
 
     return encode_packet_to_wire(&pkt, out_wire);
 }
+
+bool proto_encode_fault_report(const opcomms_intcomm_FaultReport *report, wire_frame_t *out_wire) {
+    opcomms_intcomm_IntcommPacket pkt = opcomms_intcomm_IntcommPacket_init_zero;
+    pkt.which_payload = opcomms_intcomm_IntcommPacket_stream_tag;
+    pkt.payload.stream.which_data = opcomms_intcomm_Stream_fault_report_tag;
+    pkt.payload.stream.data.fault_report = *report;
+
+    return encode_packet_to_wire(&pkt, out_wire);
+}
