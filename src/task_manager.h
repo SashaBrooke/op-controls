@@ -16,7 +16,7 @@
 // Task priorities (higher number = higher priority)
 #define PRIORITY_SYNC            7
 #define PRIORITY_CONTROLS        6
-#define PRIORITY_USB             5
+#define PRIORITY_COMMS_SERVICE   5
 #define PRIORITY_COMMS_RX        4
 #define PRIORITY_COMMS_TX        3
 #define PRIORITY_HEALTH_MANAGER  6  // Above all comms, so faults disarm promptly
@@ -26,7 +26,7 @@
 // Task stack sizes
 #define STACK_SIZE_SYNC            256
 #define STACK_SIZE_CONTROLS        1024
-#define STACK_SIZE_USB             1024
+#define STACK_SIZE_COMMS_SERVICE   1024
 #define STACK_SIZE_COMMS_RX        1024
 #define STACK_SIZE_COMMS_PROCESS   1536
 #define STACK_SIZE_STREAM          1024

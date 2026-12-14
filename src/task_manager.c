@@ -7,7 +7,7 @@
 #include "health/motor_watchdog.h"
 #include "controls/control_types.h"
 #include "comms/packet.h"
-#include "tasks/usb_task.h"
+#include "tasks/comms_service_task.h"
 #include "tasks/control_task.h"
 #include "tasks/health_manager_task.h"
 #include "tasks/comm_rx_task.h"
@@ -86,21 +86,21 @@ void task_manager_init(gimbal_t *gimbal) {
     TaskHandle_t hSyncTask      = NULL;
     TaskHandle_t hControlTask   = NULL;
     TaskHandle_t hHealthManTask = NULL;
-    TaskHandle_t hUsbTask       = NULL;
+    TaskHandle_t hCommsSvcTask  = NULL;
     TaskHandle_t hRxTask        = NULL;
     TaskHandle_t hProcessTask   = NULL;
     TaskHandle_t hStreamTask    = NULL;
     TaskHandle_t hTxTask        = NULL;
 
     // Core 0 to handle comms
-    xTaskCreate(usb_task,            "usb",        STACK_SIZE_USB,            NULL, PRIORITY_USB,            &hUsbTask);
+    xTaskCreate(comms_service_task,  "comms-svc",  STACK_SIZE_COMMS_SERVICE,  NULL, PRIORITY_COMMS_SERVICE,  &hCommsSvcTask);
     xTaskCreate(comm_rx_task,        "rx-comms",   STACK_SIZE_COMMS_RX,       &ctx, PRIORITY_COMMS_RX,       &hRxTask);
     xTaskCreate(comm_process_task,   "comms-proc", STACK_SIZE_COMMS_PROCESS,  &ctx, PRIORITY_COMMS_PROCESS,  &hProcessTask);
     xTaskCreate(health_manager_task, "health",     STACK_SIZE_HEALTH_MANAGER, &ctx, PRIORITY_HEALTH_MANAGER, &hHealthManTask);
     xTaskCreate(stream_task,         "stream",     STACK_SIZE_STREAM,         &ctx, PRIORITY_STREAM,         &hStreamTask);
     xTaskCreate(comm_tx_task,        "tx-comms",   STACK_SIZE_COMMS_TX,       &ctx, PRIORITY_COMMS_TX,       &hTxTask);
 
-    vTaskCoreAffinitySet(hUsbTask,       CORE_0_MASK);
+    vTaskCoreAffinitySet(hCommsSvcTask,  CORE_0_MASK);
     vTaskCoreAffinitySet(hRxTask,        CORE_0_MASK);
     vTaskCoreAffinitySet(hProcessTask,   CORE_0_MASK);
     vTaskCoreAffinitySet(hHealthManTask, CORE_0_MASK);

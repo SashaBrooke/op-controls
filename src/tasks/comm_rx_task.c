@@ -1,42 +1,28 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
-#include "tusb.h"
 
 #include "tasks/comm_rx_task.h"
 #include "task_context.h"
 #include "comms/packet.h"
-
-static TaskHandle_t xCommRxTaskHandle = NULL;
-
-// Called automatically by tud_task() whenever new bytes arrive on USB CDC
-void tud_cdc_rx_cb(uint8_t itf) {
-    (void)itf;
-    if (xCommRxTaskHandle != NULL) {
-        xTaskNotifyGive(xCommRxTaskHandle);
-    }
-}
+#include "comms/transport.h"
 
 void comm_rx_task(void *pvParameters) {
     task_context_t *ctx = (task_context_t *)pvParameters;
-    xCommRxTaskHandle = xTaskGetCurrentTaskHandle();
 
     uint8_t rx_buf[MAX_WIRE_FRAME_SIZE];
     size_t rx_idx = 0;
     raw_pb_frame_t raw_pb;
-
-    while (!tud_inited()) {
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
+    uint8_t chunk[64];
 
     for (;;) {
-        // Sleep at 0% CPU until tud_cdc_rx_cb() notifies us (50ms fallback timeout)
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(50));
+        // Sleep until the transport has data (50ms fallback timeout)
+        comms_transport_wait_rx(50);
 
-        // Drain all available bytes from TinyUSB CDC FIFO
-        while (tud_cdc_available() > 0) {
-            uint8_t byte_in;
-            if (tud_cdc_read(&byte_in, 1) == 1) {
+        size_t n;
+        while ((n = comms_transport_read(chunk, sizeof(chunk))) > 0) {
+            for (size_t i = 0; i < n; i++) {
+                uint8_t byte_in = chunk[i];
                 if (byte_in == 0x00) {
                     // End-of-frame delimiter reached
                     if (rx_idx > 0) {

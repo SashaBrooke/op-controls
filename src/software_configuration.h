@@ -12,6 +12,10 @@
 #define HEALTH_HEARTBEAT_TIMEOUT_US   100000  // Control task faults beyond this
 #define HEALTH_REPORT_PERIOD_MS       1000    // Report repeats even without changes
 
+// Host link supervision (stepped every HEALTH_MANAGER_PERIOD_MS)
+#define LINK_DOWN_WARNING_US          50000   // COMMS_LINK_DOWN warning beyond this
+#define LINK_LOST_FAULT_US            100000  // COMMS_LINK_LOST fault (disarms) beyond this
+
 // Control task supervision
 #define MOTOR_WATCHDOG_PERIOD_MS      10      // Timer interrupt check period
 #define CONTROL_STALL_TIMEOUT_US      50000   // PWM zeroed and fault raised beyond this

@@ -54,8 +54,8 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         ${FW_SOURCE_DIR}/hardware_configuration.c
         ${FW_SOURCE_DIR}/main.c
         ${FW_SOURCE_DIR}/task_manager.c
-        ${FW_SOURCE_DIR}/usb_descriptors.c
         ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/comms/link_monitor.c
         ${FW_SOURCE_DIR}/comms/packet.c
         ${FW_SOURCE_DIR}/comms/proto_codec.c
         ${FW_SOURCE_DIR}/controls/controller_module.c
@@ -74,13 +74,25 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         ${FW_SOURCE_DIR}/tasks/comm_process_task.c
         ${FW_SOURCE_DIR}/tasks/comm_rx_task.c
         ${FW_SOURCE_DIR}/tasks/comm_tx_task.c
+        ${FW_SOURCE_DIR}/tasks/comms_service_task.c
         ${FW_SOURCE_DIR}/tasks/control_task.c
         ${FW_SOURCE_DIR}/tasks/health_manager_task.c
         ${FW_SOURCE_DIR}/tasks/stream_task.c
         ${FW_SOURCE_DIR}/tasks/sync_task.c
-        ${FW_SOURCE_DIR}/tasks/usb_task.c
         ${FW_SOURCE_DIR}/utils/rotary_utils.c
     )
+
+    # Host transport: exactly one implementation of comms/transport.h
+    set(COMMS_TRANSPORT "USB" CACHE STRING "Host link transport (USB)")
+    set_property(CACHE COMMS_TRANSPORT PROPERTY STRINGS USB)
+    if(COMMS_TRANSPORT STREQUAL "USB")
+        list(APPEND SOURCES
+            ${FW_SOURCE_DIR}/comms/transport_usb.c
+            ${FW_SOURCE_DIR}/usb_descriptors.c
+        )
+    else()
+        message(FATAL_ERROR "Unknown COMMS_TRANSPORT: ${COMMS_TRANSPORT}")
+    endif()
 
     # Add the main executable
     add_executable(${PROJECT_NAME}
@@ -238,6 +250,11 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
     add_unity_test(test_health_monitor
         ${TEST_SOURCE_DIR}/test_health_monitor.c
         ${FW_SOURCE_DIR}/health/health_monitor.c
+    )
+
+    add_unity_test(test_link_monitor
+        ${TEST_SOURCE_DIR}/test_link_monitor.c
+        ${FW_SOURCE_DIR}/comms/link_monitor.c
     )
 else()
     message(WARNING "Unknown TARGET_GROUP: ${TARGET_GROUP}")

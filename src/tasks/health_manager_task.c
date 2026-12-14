@@ -1,4 +1,4 @@
-#include "tusb.h"
+#include "pico/stdlib.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -10,10 +10,14 @@
 #include "task_manager.h"
 #include "controls/control_types.h"
 #include "gimbal/gimbal.h"
+#include "comms/link_monitor.h"
 #include "comms/packet.h"
 #include "comms/proto_codec.h"
+#include "comms/transport.h"
 #include "health/health_monitor.h"
 #include "software_configuration.h"
+
+static link_monitor_t s_link;
 
 /* Enforce safe gimbal state. Caller must hold gimbalMutex */
 static void enforce_safety_disarm(task_context_t *ctx) {
@@ -52,7 +56,7 @@ static void send_fault_report(task_context_t *ctx) {
     wire_frame_t tx_wire;
 
     // TX drops frames with no host, so keep what was raised until there is one
-    if (!tud_mounted()) {
+    if (!comms_transport_is_up()) {
         return;
     }
 
@@ -64,10 +68,22 @@ static void send_fault_report(task_context_t *ctx) {
     }
 }
 
+/* Stepped here, not in the comms tasks, so link loss is caught even if they hang */
+static void check_comms_link(task_context_t *ctx) {
+    link_status_t status = link_monitor_step(&s_link, comms_transport_is_up(),
+                                             time_us_64());
+    if (status.mask_changed) {
+        handle_event(ctx, &status.event);
+        link_monitor_event_sent(&s_link, &status.event);
+    }
+}
+
 /* Health & fault supervisor running on Core 0 */
 void health_manager_task(void *pvParameters) {
     task_context_t *ctx = (task_context_t *)pvParameters;
     fault_event_t evt;
+
+    link_monitor_init(&s_link, time_us_64());
 
     for (;;) {
         // Wake at least every period so the heartbeat keeps advancing
@@ -80,6 +96,7 @@ void health_manager_task(void *pvParameters) {
             }
         }
 
+        check_comms_link(ctx);
         send_fault_report(ctx);
         health_monitor_beat();
     }
