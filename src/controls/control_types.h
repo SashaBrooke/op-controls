@@ -21,6 +21,7 @@ typedef struct {
     pid_params_t                   pid_params;
     motion_params_t                motion_params;
     uint32_t                       params_version;
+    uint32_t                       homing_seq; /**< A new value starts a homing run */
 } axis_control_input_t;
 
 typedef struct {
@@ -32,7 +33,6 @@ typedef struct {
     float                          i_term;
     float                          d_term;
     float                          pid_output;
-    opcomms_intcomm_HomingPhase    homing_phase;
 } axis_control_output_t;
 
 typedef struct {
@@ -42,5 +42,26 @@ typedef struct {
 typedef struct {
     axis_control_output_t axes[_opcomms_intcomm_Axis_ARRAYSIZE];
 } control_output_t;
+
+/** Where homing found the limits, in raw units. All GIMBAL_360_ROM if continuous */
+typedef struct {
+    bool                           continuous;
+    float                          hw_lower_raw;
+    float                          hw_upper_raw;
+    float                          sw_lower_raw;
+    float                          sw_upper_raw;
+    float                          final_raw;  /**< Where the axis settled */
+} homing_result_t;
+
+/**
+ * Sent by the control task whenever an axis changes homing phase. `result` is
+ * only valid when `phase` is DONE.
+ */
+typedef struct {
+    opcomms_intcomm_Axis           axis;
+    uint32_t                       seq;        /**< The run's `homing_seq` */
+    opcomms_intcomm_HomingPhase    phase;
+    homing_result_t                result;
+} homing_event_t;
 
 #endif // CONTROL_TYPES_H

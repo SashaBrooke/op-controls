@@ -24,4 +24,10 @@ bool proto_encode_pid_stream(opcomms_intcomm_Axis axis, float setpoint, float me
 // Encode a FaultReport stream message into a COBS-framed wire packet
 bool proto_encode_fault_report(const opcomms_intcomm_FaultReport *report, wire_frame_t *out_wire);
 
+// Encode a GimbalStatus stream message into a COBS-framed wire packet
+bool proto_encode_gimbal_status(opcomms_intcomm_GimbalMode mode,
+                                opcomms_intcomm_HomingPhase pan_homing_phase,
+                                opcomms_intcomm_HomingPhase tilt_homing_phase,
+                                wire_frame_t *out_wire);
+
 #endif // PROTO_CODEC_H

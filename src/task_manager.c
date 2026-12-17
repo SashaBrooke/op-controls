@@ -15,6 +15,8 @@
 #include "tasks/comm_tx_task.h"
 #include "tasks/stream_task.h"
 #include "tasks/sync_task.h"
+#include "tasks/gimbal_state_sync_task.h"
+#include "tasks/control_mailbox.h"
 
 static SemaphoreHandle_t gimbalMutex    = NULL;
 static QueueHandle_t rxQueue            = NULL;
@@ -22,6 +24,7 @@ static QueueHandle_t txQueue            = NULL;
 static QueueHandle_t controlCmdQueue    = NULL;
 static QueueHandle_t controlOutputQueue = NULL;
 static QueueHandle_t faultQueue         = NULL;
+static QueueHandle_t homingEventQueue   = NULL;
 
 static task_context_t ctx = {0};
 
@@ -39,6 +42,9 @@ void task_manager_init(gimbal_t *gimbal) {
     faultQueue = xQueueCreate(FAULT_QUEUE_LEN, sizeof(fault_event_t));
 
     motor_watchdog_report_to(faultQueue);
+
+    // Homing phase changes from the control task, applied to the state on Core 0
+    homingEventQueue = xQueueCreate(HOMING_EVENT_QUEUE_LEN, sizeof(homing_event_t));
 
     // A warning, so it does not block arming. Stays set until the next boot
     if (motor_watchdog_caused_reboot()) {
@@ -59,27 +65,20 @@ void task_manager_init(gimbal_t *gimbal) {
     ctx.controlCmdQueue    = controlCmdQueue;
     ctx.controlOutputQueue = controlOutputQueue;
     ctx.faultQueue         = faultQueue;
+    ctx.homingEventQueue   = homingEventQueue;
 
     // Setup initial mailbox states before starting tasks
     control_input_t init_in = {0};
-    init_in.axes[opcomms_intcomm_Axis_PAN] = (axis_control_input_t){
-        .mode            = gimbal->state.gimbal_mode,
-        .setpoint_raw    = gimbal->state.pan_position_setpoint,
-        .lower_limit_raw = gimbal->state.pan_lower_limit,
-        .upper_limit_raw = gimbal->state.pan_upper_limit,
-        .pid_params      = gimbal->state.pan_pid_params,
-        .params_version  = gimbal->state.params_version,
-    };
-    init_in.axes[opcomms_intcomm_Axis_TILT] = (axis_control_input_t){
-        .mode = opcomms_intcomm_GimbalMode_FREE,
-    };
+    control_mailbox_build(&gimbal->state, &init_in);
     xQueueOverwrite(controlCmdQueue, &init_in);
 
     control_output_t init_out = {0};
-    init_out.axes[opcomms_intcomm_Axis_PAN] = (axis_control_output_t){
-        .measured_raw = gimbal->state.pan_position,
-        .setpoint_raw = gimbal->state.pan_position_setpoint,
-    };
+    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+        init_out.axes[i] = (axis_control_output_t){
+            .measured_raw = gimbal->state.axes[i].position,
+            .setpoint_raw = gimbal->state.axes[i].position_setpoint,
+        };
+    }
     xQueueOverwrite(controlOutputQueue, &init_out);
 
     // Create tasks/handles
@@ -91,6 +90,7 @@ void task_manager_init(gimbal_t *gimbal) {
     TaskHandle_t hProcessTask   = NULL;
     TaskHandle_t hStreamTask    = NULL;
     TaskHandle_t hTxTask        = NULL;
+    TaskHandle_t hStateSyncTask = NULL;
 
     // Core 0 to handle comms
     xTaskCreate(comms_service_task,  "comms-svc",  STACK_SIZE_COMMS_SERVICE,  NULL, PRIORITY_COMMS_SERVICE,  &hCommsSvcTask);
@@ -99,6 +99,7 @@ void task_manager_init(gimbal_t *gimbal) {
     xTaskCreate(health_manager_task, "health",     STACK_SIZE_HEALTH_MANAGER, &ctx, PRIORITY_HEALTH_MANAGER, &hHealthManTask);
     xTaskCreate(stream_task,         "stream",     STACK_SIZE_STREAM,         &ctx, PRIORITY_STREAM,         &hStreamTask);
     xTaskCreate(comm_tx_task,        "tx-comms",   STACK_SIZE_COMMS_TX,       &ctx, PRIORITY_COMMS_TX,       &hTxTask);
+    xTaskCreate(gimbal_state_sync_task, "state-sync", STACK_SIZE_STATE_SYNC, &ctx, PRIORITY_STATE_SYNC,    &hStateSyncTask);
 
     vTaskCoreAffinitySet(hCommsSvcTask,  CORE_0_MASK);
     vTaskCoreAffinitySet(hRxTask,        CORE_0_MASK);
@@ -106,6 +107,7 @@ void task_manager_init(gimbal_t *gimbal) {
     vTaskCoreAffinitySet(hHealthManTask, CORE_0_MASK);
     vTaskCoreAffinitySet(hStreamTask,    CORE_0_MASK);
     vTaskCoreAffinitySet(hTxTask,        CORE_0_MASK);
+    vTaskCoreAffinitySet(hStateSyncTask, CORE_0_MASK);
 
     // Core 1 to handle real-time control loop
     xTaskCreate(sync_task,    "sync",     STACK_SIZE_SYNC,     &ctx, PRIORITY_SYNC,     &hSyncTask);

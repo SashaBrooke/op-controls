@@ -26,6 +26,7 @@ typedef struct {
     QueueHandle_t     controlCmdQueue;     /**< Length-1 overwrite mailbox */
     QueueHandle_t     controlOutputQueue;  /**< Length-1 overwrite mailbox */
     QueueHandle_t     faultQueue;          /**< Queue for system/module fault events */
+    QueueHandle_t     homingEventQueue;    /**< Homing phase changes from the control task */
 } task_context_t;
 
 #endif // TASK_CONTEXT_H

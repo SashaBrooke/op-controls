@@ -30,6 +30,7 @@ pid_controller_t pid_setup(pid_params_t params, float maxMeasurement) {
         .differentiator = 0.0f,
         .prevError = 0.0f,
         .prevMeasurement = 0.0f,
+        .hasPrevMeasurement = false,
         .output = 0.0f,
         .maxMeasurement = maxMeasurement
     };
@@ -71,6 +72,7 @@ void pid_reset(volatile pid_controller_t *pid) {
     pid->differentiator = 0.0f;
     pid->prevError = 0.0f;
     pid->prevMeasurement = 0.0f;
+    pid->hasPrevMeasurement = false;
     pid->output = 0.0f;
 }
 
@@ -132,8 +134,15 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
         pid->integrator = params->intLimMin;
     }
 
+    // Measurement change, the short way round (no kick when crossing the encoder's zero)
+    float measurementDelta = 0.0f;
+    if (pid->hasPrevMeasurement) {
+        calculate_rotary_error(&measurementDelta, pid->prevMeasurement, measurement,
+                               pid->maxMeasurement);
+    }
+
     // Derivative term (band-limited differentiator)
-    pid->differentiator = (-2.0f * params->Kd * (measurement - pid->prevMeasurement)
+    pid->differentiator = (-2.0f * params->Kd * measurementDelta
                         + (2.0f * params->tau - dt) * pid->differentiator)
                         / (2.0f * params->tau + dt);
 
@@ -150,6 +159,7 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
     // Save state for next update
     pid->prevError = error;
     pid->prevMeasurement = measurement;
+    pid->hasPrevMeasurement = true;
 
     return pid->output;
 }

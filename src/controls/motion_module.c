@@ -1,115 +1,64 @@
 #include <stddef.h>
 #include <math.h>
+
 #include "controls/motion_module.h"
+#include "controls/motion_profile.h"
+#include "utils/rotary_utils.h"
+
+#define DEFAULT_MAX_VEL   4000.0f   // raw units / sec
+#define DEFAULT_MAX_ACCEL 12000.0f  // raw units / sec^2
 
 typedef struct {
-    float          pos;
-    float          vel;
-    bool           active;
-    opcomms_intcomm_HomingPhase homing_phase;
+    float            full_turn;  /**< Raw units in one turn; 0 until initialised */
+    motion_profile_t profile;
+    bool             bounded;  /**< Profile runs on the frame below, else unwrapped */
+    float            origin;   /**< Raw angle at 0 on the frame */
+    float            rom;      /**< Frame length (lower to upper limit) */
 } motion_axis_state_t;
 
 static motion_axis_state_t s_motion_state[_opcomms_intcomm_Axis_ARRAYSIZE] = {0};
 
-static float step_trapezoidal_profile(
-    motion_axis_state_t *st,
-    float goal_pos,
-    float measured_pos,
-    const motion_params_t *params,
-    float dt_sec
-) {
-    if (dt_sec <= 0.0f) {
-        return st->active ? st->pos : measured_pos;
-    }
-
-    float v_max = (params != NULL && params->max_vel > 0.0f) ? params->max_vel : 4000.0f;
-    float a_max = (params != NULL && params->max_accel > 0.0f) ? params->max_accel : 12000.0f;
-
-    if (!st->active) {
-        st->pos = measured_pos;
-        st->vel = 0.0f;
-        st->active = true;
-    }
-
-    float dist = goal_pos - st->pos;
-    float abs_dist = fabsf(dist);
-    float sign = (dist >= 0.0f) ? 1.0f : -1.0f;
-    float stopping_dist = (st->vel * st->vel) / (2.0f * a_max);
-
-    if (abs_dist <= 0.5f && fabsf(st->vel) <= (a_max * dt_sec)) {
-        st->pos = goal_pos;
-        st->vel = 0.0f;
-        return st->pos;
-    }
-
-    if (stopping_dist >= abs_dist) {
-        float decel_step = a_max * dt_sec;
-        if (fabsf(st->vel) <= decel_step) {
-            st->vel = 0.0f;
-        } else {
-            st->vel -= (st->vel > 0.0f ? 1.0f : -1.0f) * decel_step;
-        }
-    } else {
-        st->vel += sign * a_max * dt_sec;
-        if (st->vel > v_max) {
-            st->vel = v_max;
-        } else if (st->vel < -v_max) {
-            st->vel = -v_max;
-        }
-    }
-
-    float next_pos = st->pos + st->vel * dt_sec;
-    if ((dist > 0.0f && next_pos > goal_pos) || (dist < 0.0f && next_pos < goal_pos)) {
-        next_pos = goal_pos;
-        st->vel = 0.0f;
-    }
-
-    st->pos = next_pos;
-    return st->pos;
+static bool limits_bounded(const axis_control_input_t *cmd) {
+    return cmd->lower_limit_raw >= 0.0f && cmd->upper_limit_raw >= 0.0f &&
+           cmd->lower_limit_raw != cmd->upper_limit_raw;
 }
 
-static float step_constant_drive_profile(
-    motion_axis_state_t *st,
-    float measured_pos,
-    float homing_speed_raw_per_sec,
-    float dt_sec
-) {
-    if (!st->active) {
-        st->pos = measured_pos;
-        st->active = true;
+/*
+ * Bounded axes run the profile on a frame that starts at the lower limit, so
+ * it never wraps between the limits. Points outside the limits map to the
+ * nearer end, so the profile never crosses the disallowed region.
+ */
+static float to_frame(const motion_axis_state_t *st, float raw) {
+    float d = wrap_rotary(raw - st->origin, st->full_turn);
+    if (d > st->rom + 0.5f * (st->full_turn - st->rom)) {
+        d -= st->full_turn;
     }
-
-    st->vel = homing_speed_raw_per_sec;
-    if (dt_sec > 0.0f) {
-        st->pos += st->vel * dt_sec;
-    }
-    return st->pos;
+    return d;
 }
 
-void motion_module_init(void) {
-    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
-        s_motion_state[i] = (motion_axis_state_t){
-            .pos = 0.0f,
-            .vel = 0.0f,
-            .active = false,
-            .homing_phase = opcomms_intcomm_HomingPhase_IDLE,
-        };
+static void reset_axis(motion_axis_state_t *st) {
+    motion_profile_reset(&st->profile);
+}
+
+void motion_module_init(opcomms_intcomm_Axis axis, float full_turn_raw) {
+    if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE) {
+        return;
     }
+    s_motion_state[axis] = (motion_axis_state_t){
+        .full_turn = (full_turn_raw > 0.0f) ? full_turn_raw : 0.0f,
+    };
 }
 
 motion_plan_t motion_module_step(
     opcomms_intcomm_Axis axis,
     const axis_control_input_t *cmd,
     bool fault_active,
-    bool at_lower_limit,
-    bool at_upper_limit,
     float measured_raw,
     float dt_sec
 ) {
     motion_plan_t plan = {
         .target_raw = measured_raw,
         .drive_enabled = false,
-        .homing_phase = opcomms_intcomm_HomingPhase_IDLE,
     };
 
     if (axis >= _opcomms_intcomm_Axis_ARRAYSIZE || cmd == NULL) {
@@ -118,82 +67,49 @@ motion_plan_t motion_module_step(
 
     motion_axis_state_t *st = &s_motion_state[axis];
 
-    switch (cmd->mode) {
-        case opcomms_intcomm_GimbalMode_ARMED:
-            if (!fault_active) {
-                st->homing_phase = opcomms_intcomm_HomingPhase_IDLE;
-                plan.target_raw = step_trapezoidal_profile(
-                    st, cmd->setpoint_raw, measured_raw, &cmd->motion_params, dt_sec
-                );
-                plan.drive_enabled = true;
-                plan.homing_phase = st->homing_phase;
-                return plan;
-            }
-            /* fallthrough to safe stop while any fault is active */
-            /* fallthrough */
-
-        case opcomms_intcomm_GimbalMode_HOMING:
-            if (cmd->mode == opcomms_intcomm_GimbalMode_HOMING && !fault_active) {
-                if (st->homing_phase == opcomms_intcomm_HomingPhase_IDLE) {
-                    st->homing_phase = opcomms_intcomm_HomingPhase_SEEK_LOWER;
-                }
-
-                if (st->homing_phase == opcomms_intcomm_HomingPhase_SEEK_LOWER) {
-                    if (at_lower_limit) {
-                        st->active = false;
-                        st->vel = 0.0f;
-                        st->homing_phase = opcomms_intcomm_HomingPhase_SEEK_UPPER;
-                    } else {
-                        plan.target_raw = step_constant_drive_profile(
-                            st, measured_raw, -500.0f, dt_sec
-                        );
-                        plan.drive_enabled = true;
-                        plan.homing_phase = st->homing_phase;
-                        return plan;
-                    }
-                }
-
-                if (st->homing_phase == opcomms_intcomm_HomingPhase_SEEK_UPPER) {
-                    if (at_upper_limit) {
-                        st->active = false;
-                        st->vel = 0.0f;
-                        st->homing_phase = opcomms_intcomm_HomingPhase_DONE;
-                    } else {
-                        plan.target_raw = step_constant_drive_profile(
-                            st, measured_raw, 500.0f, dt_sec
-                        );
-                        plan.drive_enabled = true;
-                        plan.homing_phase = st->homing_phase;
-                        return plan;
-                    }
-                }
-
-                if (st->homing_phase == opcomms_intcomm_HomingPhase_DONE) {
-                    st->active = false;
-                    st->vel = 0.0f;
-                    plan.target_raw = measured_raw;
-                    plan.drive_enabled = false;
-                    plan.homing_phase = st->homing_phase;
-                    return plan;
-                }
-            }
-
-            st->active = false;
-            st->vel = 0.0f;
-            plan.target_raw = measured_raw;
-            plan.drive_enabled = false;
-            plan.homing_phase = st->homing_phase;
-            return plan;
-
-        case opcomms_intcomm_GimbalMode_FREE:
-        default:
-            st->pos = measured_raw;
-            st->vel = 0.0f;
-            st->active = false;
-            st->homing_phase = opcomms_intcomm_HomingPhase_IDLE;
-            plan.target_raw = measured_raw;
-            plan.drive_enabled = false;
-            plan.homing_phase = st->homing_phase;
-            return plan;
+    if (cmd->mode != opcomms_intcomm_GimbalMode_ARMED || fault_active || st->full_turn <= 0.0f) {
+        reset_axis(st);
+        return plan;
     }
+
+    float v_max = cmd->motion_params.max_vel > 0.0f ? cmd->motion_params.max_vel : DEFAULT_MAX_VEL;
+    float a_max = cmd->motion_params.max_accel > 0.0f ? cmd->motion_params.max_accel : DEFAULT_MAX_ACCEL;
+
+    bool bounded = limits_bounded(cmd);
+    if (bounded) {
+        float rom = wrap_rotary(cmd->upper_limit_raw - cmd->lower_limit_raw, st->full_turn);
+        if (!st->bounded || st->origin != cmd->lower_limit_raw || st->rom != rom) {
+            reset_axis(st);
+        }
+        st->bounded = true;
+        st->origin = cmd->lower_limit_raw;
+        st->rom = rom;
+
+        float pos = motion_profile_trapezoidal(&st->profile,
+                                               to_frame(st, cmd->setpoint_raw),
+                                               to_frame(st, measured_raw),
+                                               v_max, a_max, dt_sec);
+        plan.target_raw = wrap_rotary(pos + st->origin, st->full_turn);
+    } else {
+        // Continuous (or unset) limits: take the shortest way round
+        if (st->bounded) {
+            reset_axis(st);
+        }
+        st->bounded = false;
+
+        float pos = st->profile.active ? st->profile.pos : measured_raw;
+        float error = 0.0f;
+        calculate_rotary_error(&error, wrap_rotary(pos, st->full_turn),
+                               cmd->setpoint_raw, st->full_turn);
+        pos = motion_profile_trapezoidal(&st->profile, pos + error, measured_raw,
+                                         v_max, a_max, dt_sec);
+
+        // Keep the profile within one turn so it never loses float precision
+        float wrapped = wrap_rotary(pos, st->full_turn);
+        st->profile.pos = wrapped;
+        plan.target_raw = wrapped;
+    }
+
+    plan.drive_enabled = true;
+    return plan;
 }

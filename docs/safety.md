@@ -22,6 +22,8 @@ How the firmware detects problems, stops the motors and tells the client.
 |---|---|---|---|
 | Sensor module | `controls/sensor_module.c` | Control task, core 1 | Encoder read failures |
 | Limit module | `controls/limit_module.c` | Control task, core 1 | Limit switch faults |
+| Homing module | `controls/homing_module.c` | Control task, core 1 | Finds the limits, `HOMING_FAILED` warnings |
+| Gimbal state sync task | `tasks/gimbal_state_sync_task.c` | Core 0, priority 3 | Applies homing results to the gimbal state |
 | Control task | `tasks/control_task.c` | Core 1, priority 6 | Stops all axes on any fault it can see |
 | Health manager | `tasks/health_manager_task.c` | Core 0, priority 6 | Records faults, disarms, sends reports |
 | Health monitor | `health/health_monitor.c` | Called by others | Holds the fault state |
@@ -60,10 +62,10 @@ Defined in `lib/op-comms/intcomm.proto`. Each value is a **bit position** in a
 
 | `FaultBit` | Raised when | Raised by | Gimbal modes | Clears when |
 |---|---|---|---|---|
-| `PAN_LOWER_LIMIT`, `PAN_UPPER_LIMIT` | A limit switch is pressed. While homing, only the switch opposite the one being sought | Limit module | Armed, homing | Gimbal is `FREE` |
+| `PAN_LOWER_LIMIT`, `PAN_UPPER_LIMIT` | A limit switch is pressed (see [Homing](#homing) for which switches count while homing). Both at once, or any switch when a homing run starts, always | Limit module | Armed, homing | Gimbal is `FREE` |
 | `TILT_LOWER_LIMIT`, `TILT_UPPER_LIMIT` | As above (no tilt switches yet) | Limit module | Armed, homing | Gimbal is `FREE` |
 | `PAN_ENCODER_FAIL` | An encoder read fails | Sensor module | Any | A read succeeds |
-| `TILT_ENCODER_FAIL` | As above (tilt encoder not read yet) | Sensor module | Any | A read succeeds |
+| `TILT_ENCODER_FAIL` | As above (only with `TILT_AXIS_PRESENT`) | Sensor module | Any | A read succeeds |
 | `HEALTH_MANAGER_STALL` | No health manager heartbeat for 100 ms | Control task | Armed, homing | Gimbal is `FREE` |
 | `CONTROL_LOOP_STALL` | No control loop progress for 50 ms | Watchdog interrupt | Any | The loop resumes |
 | `COMMS_LINK_LOST` | Host link down for 100 ms, including no host since boot | Link monitor | Any | The link is up |
@@ -72,6 +74,7 @@ Defined in `lib/op-comms/intcomm.proto`. Each value is a **bit position** in a
 |---|---|---|---|
 | `WATCHDOG_REBOOT` | The chip was reset by the hardware watchdog | Startup | Next boot that is not a watchdog reset |
 | `COMMS_LINK_DOWN` | Host link down for 50 ms | Link monitor | The link is up |
+| `PAN_HOMING_FAILED`, `TILT_HOMING_FAILED` | Homing timed out (30 s) or found an invalid range | Homing module | The next homing run starts |
 
 The other `WarningBit` values (magnet strength, encoder read retry) are defined
 but **nothing raises them yet**.
@@ -127,13 +130,96 @@ a reboot loses unsaved parameters.
 | Both pan soft limits are set | `UNSET_LIMITS` |
 | Current position is within them | `OUT_OF_LIMITS` |
 
+It is also refused (`HOMING_ACTIVE`) while homing. Every axis that is present
+(see [Tilt](#tilt)) needs
+its limits set and must be within them; an axis that is not present stays
+`FREE` and is ignored.
+
 Limit faults clear once disarmed, so arming while still on a switch succeeds
 and then faults and disarms again. An encoder fault blocks arming for as long
 as the encoder keeps failing.
 
-> **Current limitation:** nothing in the firmware sets the soft limits yet
-> (homing is not implemented), so `GIMBAL_ARM` returns `UNSET_LIMITS` on real
-> hardware.
+Soft limits are only set by a successful homing run. A continuous axis (full
+slip ring) gets `GIMBAL_360_ROM` limits, which count as set.
+
+## Homing
+
+`GIMBAL_HOME` homes every present axis at once. It is only accepted in `FREE`
+with no fault active: otherwise `HOMING_ACTIVE` (a run is already going; it is
+not restarted), `FAULTS_ACTIVE`, or `OPERATION_FAILED` (armed). It clears every
+axis's limits, so a run that fails leaves arming blocked, then sets the gimbal
+to `HOMING`.
+
+| Phase | Motion | Ends when | Switch that faults |
+|---|---|---|---|
+| `SEEK_LOWER` | Down at fixed speed | Lower switch trips, or a full turn without one | Upper |
+| `CLEAR_LOWER` | Up at fixed speed | Lower switch released for 20 ms | Upper |
+| `SEEK_UPPER` | Up at fixed speed | Upper switch trips | Lower |
+| `CLEAR_UPPER` | Trapezoidal, towards the middle | Upper switch released for 20 ms | Lower |
+| `SEEK_MIDDLE` | Trapezoidal to the middle, then holds it | Every homing axis has been still at its middle for 250 ms at the same time | Either |
+| `DONE` | Holds the middle (drive on) | The gimbal goes `FREE` (immediately after) | Either |
+| `FAILED` | Drive off | Next run | None |
+
+- **Fixed speed** is reached with limited acceleration (the rising ramp of a
+  trapezoid), and the target never leads the axis by more than 10 deg, so a
+  jam does not wind up a big jump.
+- **A switch trip turns the drive off at once** (no ramp down), for 200 ms,
+  before moving off it.
+- **Starting on a switch:** a run starts in `SEEK_LOWER`, so resting on the
+  lower switch just records it as the lower limit. Resting on the upper switch
+  is a limit fault: move the axis off it by hand. Both switches at once always
+  faults.
+- **Continuous axes:** turning more than 370 deg while seeking lower means there
+  are no switches. The axis ramps to a stop, holds there, and finishes with
+  `GIMBAL_360_ROM` limits.
+- **Finishing together:** an axis that reaches its middle holds it with the
+  drive on and waits. Once every homing axis has been settled (within 0.5 deg)
+  for 250 ms at the same time, the control task moves them all to `DONE` in
+  one cycle. An axis pushed off its middle starts its 250 ms again. An axis
+  that is waiting cannot time out; only the one still homing can.
+- **Results are applied only at the end, all together**: when every present
+  axis is `DONE`, the state sync task sets every axis's hardware limits (where
+  the switches tripped), soft limits (5 deg inside them) and setpoint (the
+  middle) and returns the gimbal to `FREE`, in one mutex hold. Nothing is set
+  before that, so there is never a partly set result to roll back. In `FREE`
+  the drive is off and the axes stay where they are.
+- **Failures** (`FAILED`, with the `HOMING_FAILED` warning): run longer than
+  30 s, switches under 20 deg apart, a switch still pressed after clearing
+  30 deg, or a full turn up from the lower switch without finding the upper.
+  Each axis has its own warning (`PAN_HOMING_FAILED`, `TILT_HOMING_FAILED`)
+  and phase. One axis failing returns the gimbal to `FREE` with no limits set
+  on any axis, which aborts the others (their phase goes back to `IDLE`). It
+  is a warning, not a fault, because unset limits already block arming.
+- **Faults** stop the drive and disarm, which aborts the run (phase back to
+  `IDLE`). So does `GIMBAL_FREE`.
+
+The control task (core 1) never takes the gimbal mutex. It queues a
+`homing_event_t` on each phase change (retrying without blocking if the queue
+is full), and the gimbal state sync task (core 0) applies it under the mutex,
+including the return to `FREE` at the end of a run. Events from an earlier run
+(an older `homing_seq`) are ignored. Both axes' phases are streamed as
+`GimbalStatus` on every change and at the stream rate.
+
+Positions and limits are kept in raw encoder counts internally and converted to
+degrees at the protocol boundary (`sensors/axis_encoder.c`), so `GIMBAL_READ`
+reports soft limits, hardware limits, setpoints and angles in degrees. `-1`
+means unset and `-2` continuous.
+
+## Tilt
+
+Tilt is written but not fitted. `TILT_AXIS_PRESENT` (default `0`, in
+`hardware_configuration.h`) guards everything that differs for a pan-only
+gimbal:
+
+- tilt pin setup, encoder setup and reads, switch reads and motor output
+  (`#if TILT_AXIS_PRESENT`);
+- `gimbal_axis_present()`, the only place the rest of the firmware asks. An
+  axis that is not present stays `FREE`, is not homed or reported, needs no
+  limits to arm, and rejects axis commands with `INVALID_DATA`.
+
+To go dual-axis, define the `TILT_*` pins (the build stops with an error until
+they are), then delete the flag and its `#if` blocks. The host tests build
+`test_command` and `test_gimbal_homing` both ways.
 
 ## Reporting
 
@@ -187,6 +273,7 @@ report are not repeated.
 | `LINK_LOST_FAULT_US` | 100 ms | `software_configuration.h` |
 | `MOTOR_WATCHDOG_PERIOD_MS` | 10 | `software_configuration.h` |
 | `CONTROL_STALL_TIMEOUT_US` | 50 ms | `software_configuration.h` |
+| `HOMING_*` | Timeout 30 s, speed 45 deg/s, others as above | `software_configuration.h` |
 | `HARDWARE_WATCHDOG_TIMEOUT_MS` | 100 | `software_configuration.h` |
 | `FLASH_WATCHDOG_TIMEOUT_MS` | 1000 | `software_configuration.h` |
 
@@ -210,12 +297,14 @@ Host tests (`./autobuild.sh --test`):
 
 | Test | Covers |
 |---|---|
-| `test_limit_module` | When limit faults are raised, latched, cleared and resent |
+| `test_limit_module` | When limit faults are raised, latched, cleared and resent, including each homing phase |
+| `test_homing_module` | Homing phases against a simulated axis: limits, continuous axes, timeouts and other failures, aborts |
+| `test_gimbal_homing` | Applying homing results to the gimbal state |
 | `test_sensor_module` | Encoder faults and faults that clear before being sent |
 | `test_stall_detection` | Both stall detectors and the missed stall rule |
 | `test_health_monitor` | Disarm decision, raised/active masks, repeat rate |
 | `test_link_monitor` | Link warning and fault timing, clearing, and losses that end before being sent |
-| `test_command` | Arming rejected with faults active, health read |
+| `test_command` | Arming rejected with faults active or while homing, homing start rules, health read |
 | `test_proto_codec` | `FaultReport` encoding |
 
 Not covered by host tests: the health manager task's disarm action, the control
@@ -223,8 +312,8 @@ task, the timer interrupt and the hardware watchdog.
 
 ### Bench checks
 
-Do these with the motor unloaded. Until soft limits can be set, the checks that
-need the gimbal armed also need a temporary change that sets them.
+Do these with the motor unloaded. The checks that need the gimbal armed need a
+successful homing run first.
 
 1. Add a one-off `busy_wait_ms(70)` to the control loop. `CONTROL_LOOP_STALL`
    is reported, with no reboot.
@@ -241,6 +330,14 @@ need the gimbal armed also need a temporary change that sets them.
    `COMMS_LINK_LOST` as raised.
 8. Briefly re-plug the USB cable while idle. Check that it does not raise more
    than expected for how long it was out.
+9. Home. Every phase is streamed in order, the axis stops at each switch
+   without overrunning it, settles in the middle and goes `FREE`.
+   `GIMBAL_READ` shows the limits.
+10. Home with the motor or switch leads swapped. The opposite switch faults
+    and the gimbal goes `FREE`.
+11. Home while resting on the lower switch: it is recorded, no fault. Home
+    while resting on the upper switch: limit fault, gimbal goes `FREE`.
+12. Home with the axis held still. After 30 s, `FAILED` and `PAN_HOMING_FAILED`.
 
 ## Adding a warning or fault
 

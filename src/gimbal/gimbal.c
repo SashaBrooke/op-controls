@@ -1,3 +1,5 @@
+#include <stddef.h>
+
 #include "gimbal.h"
 
 /* Set up gimbal with default settings */
@@ -13,5 +15,7 @@ void setup_gimbal(gimbal_t *gimbal) {
     // Setup gimbal runtime state
     gimbal_state_t *state = &gimbal->state;
     setup_gimbal_state(state);
-    state->pan_pid_params = config->pan_pid_params;
+    for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+        state->axes[i].pid_params = config->pid_params[i];
+    }
 }

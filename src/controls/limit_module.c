@@ -21,6 +21,12 @@ static void read_axis_limit_switches(opcomms_intcomm_Axis axis, bool *out_lower,
         *out_lower = !gpio_get(PAN_LOWER_LIMIT_PIN);
         *out_upper = !gpio_get(PAN_UPPER_LIMIT_PIN);
     }
+#if TILT_AXIS_PRESENT
+    if (axis == opcomms_intcomm_Axis_TILT) {
+        *out_lower = !gpio_get(TILT_LOWER_LIMIT_PIN);
+        *out_upper = !gpio_get(TILT_UPPER_LIMIT_PIN);
+    }
+#endif
 }
 
 static uint32_t axis_lower_bit(opcomms_intcomm_Axis axis) {
@@ -43,6 +49,24 @@ static uint32_t axis_upper_bit(opcomms_intcomm_Axis axis) {
     return 0U;
 }
 
+/* Switches that may not be pressed while homing in this phase */
+static uint32_t homing_forbidden_mask(opcomms_intcomm_HomingPhase phase,
+                                      uint32_t lower_bit, uint32_t upper_bit) {
+    switch (phase) {
+        case opcomms_intcomm_HomingPhase_SEEK_LOWER:
+        case opcomms_intcomm_HomingPhase_CLEAR_LOWER:
+            return upper_bit;
+        case opcomms_intcomm_HomingPhase_SEEK_UPPER:
+        case opcomms_intcomm_HomingPhase_CLEAR_UPPER:
+            return lower_bit;
+        case opcomms_intcomm_HomingPhase_SEEK_MIDDLE:
+        case opcomms_intcomm_HomingPhase_DONE:
+            return lower_bit | upper_bit;
+        default:
+            return 0U;  // Not driving (IDLE, FAILED)
+    }
+}
+
 static uint32_t detect_new_limit_fault_mask(
     opcomms_intcomm_Axis axis,
     opcomms_intcomm_GimbalMode mode,
@@ -50,26 +74,24 @@ static uint32_t detect_new_limit_fault_mask(
     bool at_lower,
     bool at_upper
 ) {
-    uint32_t mask = 0U;
     uint32_t lower_bit = axis_lower_bit(axis);
     uint32_t upper_bit = axis_upper_bit(axis);
+    uint32_t pressed = (at_lower ? lower_bit : 0U) | (at_upper ? upper_bit : 0U);
 
-    if (mode == opcomms_intcomm_GimbalMode_ARMED) {
-        if (at_lower) {
-            mask |= lower_bit;
-        }
-        if (at_upper) {
-            mask |= upper_bit;
-        }
-    } else if (mode == opcomms_intcomm_GimbalMode_HOMING) {
-        if (homing_phase == opcomms_intcomm_HomingPhase_SEEK_LOWER && at_upper) {
-            mask |= upper_bit;
-        } else if (homing_phase == opcomms_intcomm_HomingPhase_SEEK_UPPER && at_lower) {
-            mask |= lower_bit;
-        }
+    // Both at once can only be a wiring or switch fault
+    if (at_lower && at_upper) {
+        return pressed;
     }
 
-    return mask;
+    if (mode == opcomms_intcomm_GimbalMode_ARMED) {
+        return pressed;
+    }
+
+    if (mode == opcomms_intcomm_GimbalMode_HOMING) {
+        return pressed & homing_forbidden_mask(homing_phase, lower_bit, upper_bit);
+    }
+
+    return 0U;
 }
 
 void limit_module_init(void) {

@@ -11,6 +11,7 @@ typedef struct {
 
     // Axis encoders
     volatile as5600_t pan_encoder;
+    volatile as5600_t tilt_encoder;  // Not set up without TILT_AXIS_PRESENT
 } gimbal_engine_t;
 
 void setup_gimbal_engine(gimbal_engine_t *engine, gimbal_configuration_t *config);

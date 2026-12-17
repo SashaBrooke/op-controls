@@ -59,23 +59,29 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         ${FW_SOURCE_DIR}/comms/packet.c
         ${FW_SOURCE_DIR}/comms/proto_codec.c
         ${FW_SOURCE_DIR}/controls/controller_module.c
+        ${FW_SOURCE_DIR}/controls/homing_module.c
         ${FW_SOURCE_DIR}/controls/limit_module.c
         ${FW_SOURCE_DIR}/controls/motion_module.c
+        ${FW_SOURCE_DIR}/controls/motion_profile.c
         ${FW_SOURCE_DIR}/controls/pid.c
         ${FW_SOURCE_DIR}/controls/sensor_module.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_configuration.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_engine.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
         ${FW_SOURCE_DIR}/gimbal/gimbal.c
         ${FW_SOURCE_DIR}/health/health_monitor.c
         ${FW_SOURCE_DIR}/health/motor_watchdog.c
         ${FW_SOURCE_DIR}/health/stall_detection.c
         ${FW_SOURCE_DIR}/sensors/as5600.c
+        ${FW_SOURCE_DIR}/sensors/axis_encoder.c
         ${FW_SOURCE_DIR}/tasks/comm_process_task.c
         ${FW_SOURCE_DIR}/tasks/comm_rx_task.c
         ${FW_SOURCE_DIR}/tasks/comm_tx_task.c
         ${FW_SOURCE_DIR}/tasks/comms_service_task.c
+        ${FW_SOURCE_DIR}/tasks/control_mailbox.c
         ${FW_SOURCE_DIR}/tasks/control_task.c
+        ${FW_SOURCE_DIR}/tasks/gimbal_state_sync_task.c
         ${FW_SOURCE_DIR}/tasks/health_manager_task.c
         ${FW_SOURCE_DIR}/tasks/stream_task.c
         ${FW_SOURCE_DIR}/tasks/sync_task.c
@@ -212,6 +218,8 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
         ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
         ${TEST_SOURCE_DIR}/mocks/mock_gimbal_configuration.c
         ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/sensors/axis_encoder.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
         ${FW_SOURCE_DIR}/controls/pid.c
         ${FW_SOURCE_DIR}/utils/rotary_utils.c
@@ -223,8 +231,10 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
         ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
         ${TEST_SOURCE_DIR}/mocks/mock_gimbal_configuration.c
         ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/sensors/axis_encoder.c
         ${FW_SOURCE_DIR}/comms/packet.c
         ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
         ${FW_SOURCE_DIR}/controls/pid.c
         ${FW_SOURCE_DIR}/utils/rotary_utils.c
@@ -235,6 +245,53 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
         ${TEST_SOURCE_DIR}/test_limit_module.c
         ${FW_SOURCE_DIR}/controls/limit_module.c
     )
+
+    add_unity_test(test_motion_profile
+        ${TEST_SOURCE_DIR}/test_motion_profile.c
+        ${FW_SOURCE_DIR}/controls/motion_profile.c
+    )
+
+    add_unity_test(test_motion_module
+        ${TEST_SOURCE_DIR}/test_motion_module.c
+        ${FW_SOURCE_DIR}/controls/motion_module.c
+        ${FW_SOURCE_DIR}/controls/motion_profile.c
+        ${FW_SOURCE_DIR}/utils/rotary_utils.c
+    )
+
+    add_unity_test(test_homing_module
+        ${TEST_SOURCE_DIR}/test_homing_module.c
+        ${FW_SOURCE_DIR}/controls/homing_module.c
+        ${FW_SOURCE_DIR}/controls/motion_profile.c
+        ${FW_SOURCE_DIR}/utils/rotary_utils.c
+    )
+
+    add_unity_test(test_gimbal_homing
+        ${TEST_SOURCE_DIR}/test_gimbal_homing.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
+    )
+
+    # Same tests built as a dual-axis gimbal (tilt fitted)
+    add_unity_test(test_gimbal_homing_dual
+        ${TEST_SOURCE_DIR}/test_gimbal_homing.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
+    )
+    target_compile_definitions(test_gimbal_homing_dual PRIVATE TILT_AXIS_PRESENT=1 TILT_PWM_PIN=7)
+
+    add_unity_test(test_command_dual
+        ${TEST_SOURCE_DIR}/test_command.c
+        ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
+        ${TEST_SOURCE_DIR}/mocks/mock_gimbal_configuration.c
+        ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/sensors/axis_encoder.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
+        ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
+        ${FW_SOURCE_DIR}/controls/pid.c
+        ${FW_SOURCE_DIR}/utils/rotary_utils.c
+        ${FW_SOURCE_DIR}/health/health_monitor.c
+    )
+    target_compile_definitions(test_command_dual PRIVATE TILT_AXIS_PRESENT=1 TILT_PWM_PIN=7)
 
     add_unity_test(test_sensor_module
         ${TEST_SOURCE_DIR}/test_sensor_module.c

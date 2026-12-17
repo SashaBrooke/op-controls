@@ -18,6 +18,7 @@ typedef struct {
 
 void sensor_module_init(void);
 
+
 /**
  * @brief Call once a step's fault event has been queued. Until then, each step
  *        keeps reporting `mask_changed` so the event is offered again.

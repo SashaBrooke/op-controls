@@ -76,6 +76,22 @@ def unframe_packet(frame: bytes) -> pb.IntcommPacket:
     pkt.ParseFromString(payload)
     return pkt
 
+def limits_text(lim) -> str:
+    if lim.continuous:
+        return "limits=continuous"
+    if lim.is_set:
+        return (f"limits={lim.lower_limit:.1f}..{lim.upper_limit:.1f} "
+                f"(switches {lim.hw_lower_limit:.1f}..{lim.hw_upper_limit:.1f})")
+    return "limits=unset"
+
+def split_axis(text: str):
+    """'tilt 90' -> (TILT, ['90']); no axis word means pan."""
+    parts = text.split()
+    if parts and parts[0].lower() in ("p", "pan", "t", "tilt"):
+        axis = pb.TILT if parts[0].lower().startswith("t") else pb.PAN
+        return axis, parts[1:]
+    return pb.PAN, parts
+
 def bit_names(enum, mask: int) -> str:
     names = [name for name, bit in enum.items() if mask >> bit & 1]
     return ",".join(names) or "none"
@@ -96,6 +112,7 @@ class CommsTUI:
         self.latest_axis = "No AxisInfo stream received yet"
         self.latest_pid = "No PidInfo stream received yet"
         self.latest_health = "No FaultReport received yet"
+        self.latest_status = "No GimbalStatus received yet"
         self.stream_counts = {"axis": 0, "pid": 0, "crc_err": 0}
 
     def log(self, msg: str):
@@ -152,7 +169,11 @@ class CommsTUI:
                 s = ack.state_data
                 mode_name = pb.GimbalMode.Name(s.mode)
                 extra = (f" | Mode={mode_name} Angle={s.pan_current_angle:.1f} "
-                         f"Setpt={s.pan_setpoint:.1f} Rate={s.stream_rate_hz}Hz")
+                         f"Setpt={s.pan_setpoint:.1f} Rate={s.stream_rate_hz}Hz"
+                         f" | Pan {pb.HomingPhase.Name(s.pan_homing_phase)} {limits_text(s.pan_limits)}"
+                         + (f" | Tilt {pb.HomingPhase.Name(s.tilt_homing_phase)} "
+                            f"Angle={s.tilt_current_angle:.1f} Setpt={s.tilt_setpoint:.1f} "
+                            f"{limits_text(s.tilt_limits)}" if s.HasField("tilt_limits") else ""))
             elif resp_type == "health_data":
                 d = ack.health_data
                 extra = (f" | Faults={bit_names(pb.FaultBit, d.active_faults)} "
@@ -174,6 +195,15 @@ class CommsTUI:
                 if health != self.latest_health:
                     self.latest_health = health
                     self.log(health)
+            elif stype == "gimbal_status":
+                g = st.gimbal_status
+                status = (f"Mode={pb.GimbalMode.Name(g.mode)} | "
+                          f"Pan homing={pb.HomingPhase.Name(g.pan_homing_phase)} | "
+                          f"Tilt homing={pb.HomingPhase.Name(g.tilt_homing_phase)}")
+                # Also sent on every change, so log changes to see each phase
+                if status != self.latest_status:
+                    self.latest_status = status
+                    self.log(status)
             with self.lock:
                 if stype == "axis_info":
                     a = st.axis_info
@@ -230,19 +260,21 @@ class CommsTUI:
                 self.send_command(pb.Command(system_action=pb.CONFIG_SAVE))
             elif ch == ord("0"):
                 self.send_command(pb.Command(system_action=pb.HEALTH_READ))
+            elif ch in (ord("h"), ord("H")):
+                self.send_command(pb.Command(system_action=pb.GIMBAL_HOME))
             elif ch == ord("6"):
-                val = self.prompt_input(stdscr, "Pan Setpoint (0-360 deg): ")
+                val = self.prompt_input(stdscr, "Setpoint [pan|tilt] deg (e.g. '90' or 'tilt 45'): ")
                 if val:
                     try:
-                        sp = float(val)
+                        axis, rest = split_axis(val)
                         cmd = pb.Command(
                             setpoint_command=pb.SetpointCommand(
-                                axis=pb.PAN, setpoint=sp
+                                axis=axis, setpoint=float(rest[0])
                             )
                         )
                         self.send_command(cmd)
-                    except ValueError:
-                        self.log("Invalid setpoint float")
+                    except (ValueError, IndexError):
+                        self.log("Invalid setpoint")
             elif ch == ord("7"):
                 val = self.prompt_input(stdscr, "Stream [on/off] & Rate Hz (e.g. 'on 50' or 'off'): ")
                 if val:
@@ -255,24 +287,29 @@ class CommsTUI:
                             stream_rate_hz=rate,
                             pan_axis_stream=enable,
                             pan_pid_stream=enable,
+                            tilt_axis_stream=enable,
+                            tilt_pid_stream=enable,
                         ))
                         self.send_command(cmd)
                     except ValueError:
                         self.log("Invalid stream rate integer")
             elif ch == ord("8"):
-                val = self.prompt_input(stdscr, "Set Pan PID 'Kp Ki Kd' (e.g. '2.5 0.1 0.05'): ")
+                val = self.prompt_input(stdscr, "Set PID [pan|tilt] 'Kp Ki Kd' (e.g. '2.5 0.1 0.05'): ")
                 if val:
                     try:
-                        kp, ki, kd = map(float, val.split())
+                        axis, rest = split_axis(val)
+                        kp, ki, kd = map(float, rest)
                         cmd = pb.Command(pid_set_command=pb.PidSetCommand(
-                            axis=pb.PAN,
+                            axis=axis,
                             params=pb.PidParams(kp=kp, ki=ki, kd=kd)
                         ))
                         self.send_command(cmd)
                     except ValueError:
                         self.log("Enter 3 numbers separated by spaces")
             elif ch == ord("9"):
-                cmd = pb.Command(pid_revert_command=pb.PidRevertCommand(axis=pb.PAN))
+                val = self.prompt_input(stdscr, "Revert PID [pan|tilt] (blank = pan): ")
+                axis, _ = split_axis(val)
+                cmd = pb.Command(pid_revert_command=pb.PidRevertCommand(axis=axis))
                 self.send_command(cmd)
 
         self.ser.close()
@@ -284,7 +321,8 @@ class CommsTUI:
         stdscr.addstr(0, 0, "=== OHPOSSUM CONTROLS - USB CDC PROTOCOL TUI ==="[:w-1], curses.A_BOLD)
         menu = (
             "[1] Arm  [2] Free  [3] Read State  [4] Read Config  [5] Save Config\n"
-            "[6] Setpoint  [7] Stream On/Off + Hz  [8] Set PID  [9] Revert PID  [0] Read Health  [Q] Quit"
+            "[6] Setpoint  [7] Stream On/Off + Hz  [8] Set PID  [9] Revert PID  [0] Read Health\n"
+            "[H] Home  [Q] Quit"
         )
         stdscr.addstr(2, 0, menu)
 
@@ -293,18 +331,20 @@ class CommsTUI:
             axis_str = self.latest_axis
             pid_str = self.latest_pid
             health_str = self.latest_health
+            status_str = self.latest_status
             log_lines = list(self.logs)
 
-        stdscr.addstr(5, 0, f"--- LIVE TELEMETRY (Axis pkts: {counts['axis']} | PID pkts: {counts['pid']} | CRC Err: {counts['crc_err']}) ---"[:w-1], curses.A_BOLD)
-        stdscr.addstr(6, 2, axis_str[:w-3])
-        stdscr.addstr(7, 2, pid_str[:w-3])
-        stdscr.addstr(8, 2, health_str[:w-3])
+        stdscr.addstr(6, 0, f"--- LIVE TELEMETRY (Axis pkts: {counts['axis']} | PID pkts: {counts['pid']} | CRC Err: {counts['crc_err']}) ---"[:w-1], curses.A_BOLD)
+        stdscr.addstr(7, 2, status_str[:w-3])
+        stdscr.addstr(8, 2, axis_str[:w-3])
+        stdscr.addstr(9, 2, pid_str[:w-3])
+        stdscr.addstr(10, 2, health_str[:w-3])
 
-        stdscr.addstr(9, 0, "--- COMMAND & ACK LOG ---"[:w-1], curses.A_BOLD)
-        avail_rows = max(1, h - 11)
+        stdscr.addstr(11, 0, "--- COMMAND & ACK LOG ---"[:w-1], curses.A_BOLD)
+        avail_rows = max(1, h - 13)
         for idx, line in enumerate(log_lines[-avail_rows:]):
-            if 10 + idx < h - 1:
-                stdscr.addstr(10 + idx, 0, line[:w-1])
+            if 12 + idx < h - 1:
+                stdscr.addstr(12 + idx, 0, line[:w-1])
 
         stdscr.refresh()
 

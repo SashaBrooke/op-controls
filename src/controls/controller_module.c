@@ -5,6 +5,7 @@
 
 #include "controls/controller_module.h"
 #include "hardware_configuration.h"
+#include "sensors/axis_encoder.h"
 
 typedef struct {
     pid_controller_t pid;
@@ -21,13 +22,19 @@ static void write_motor_outputs(opcomms_intcomm_Axis axis,
         gpio_put(PAN_MOTOR_DIR_PIN, dir == opcomms_intcomm_MotorDirection_CCW);  // CCW drives the pin HIGH
         pwm_set_gpio_level(PAN_PWM_PIN, pwm);
     }
+#if TILT_AXIS_PRESENT
+    if (axis == opcomms_intcomm_Axis_TILT) {
+        gpio_put(TILT_MOTOR_DIR_PIN, dir == opcomms_intcomm_MotorDirection_CCW);  // CCW drives the pin HIGH
+        pwm_set_gpio_level(TILT_PWM_PIN, pwm);
+    }
+#endif
 }
 
 void controller_module_init(gimbal_t *gimbal) {
     for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
-        pid_params_t params = (gimbal != NULL) ? gimbal->config.pan_pid_params : (pid_params_t){0};
+        pid_params_t params = (gimbal != NULL) ? gimbal->config.pid_params[i] : (pid_params_t){0};
         s_ctrl_state[i] = (controller_axis_state_t){
-            .pid = pid_setup(params, GIMBAL_360_ROM),
+            .pid = pid_setup(params, axis_counts_per_turn((opcomms_intcomm_Axis)i)),
             .applied_params_version = 0,
             .initialized = true,
         };
@@ -50,8 +57,8 @@ controller_actuation_t controller_module_step(
 
     controller_axis_state_t *st = &s_ctrl_state[axis];
     if (!st->initialized) {
-        pid_params_t params = (gimbal != NULL) ? gimbal->config.pan_pid_params : (pid_params_t){0};
-        st->pid = pid_setup(params, GIMBAL_360_ROM);
+        pid_params_t params = (gimbal != NULL) ? gimbal->config.pid_params[axis] : (pid_params_t){0};
+        st->pid = pid_setup(params, axis_counts_per_turn(axis));
         st->initialized = true;
     }
 

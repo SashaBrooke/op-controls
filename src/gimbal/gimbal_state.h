@@ -15,6 +15,36 @@
 #define GIMBAL_MAX_STREAM_RATE_HZ  200
 
 /**
+ * @struct gimbal_axis_state_t
+ * @brief Runtime state of one axis (raw encoder units).
+ */
+typedef struct {
+    float position;
+    float position_setpoint;
+
+    // TODO: velocity control
+    // float velocity;
+    // float velocity_setpoint;
+
+    uint16_t motor_pwm;
+    opcomms_intcomm_MotorDirection motor_dir;
+
+    // Soft limits, where moves are allowed. Set by homing
+    float lower_limit;
+    float upper_limit;
+
+    // Hardware limits, where the limit switches trip. Set by homing
+    float lower_hw_limit;
+    float upper_hw_limit;
+
+    // Homing progress, as last reported by the control task
+    opcomms_intcomm_HomingPhase homing_phase;
+
+    // Active PID parameters
+    pid_params_t pid_params;
+} gimbal_axis_state_t;
+
+/**
  * @struct gimbal_state_t
  * @brief Represents the runtime state of the gimbal.
  */
@@ -25,25 +55,12 @@ typedef struct {
     // Operational mode
     opcomms_intcomm_GimbalMode gimbal_mode;
 
-    // Axis information (raw encoder units)
-    float pan_position;
-    float pan_position_setpoint;
+    // Per axis, indexed by opcomms_intcomm_Axis
+    gimbal_axis_state_t axes[_opcomms_intcomm_Axis_ARRAYSIZE];
 
-    // TODO: velocity control
-    // float pan_velocity;
-    // float pan_velocity_setpoint;
+    uint32_t homing_seq; // Bumped by each GIMBAL_HOME, so the control task starts a new run
 
-    // Axis motor information
-    uint16_t pan_motor_pwm;
-    opcomms_intcomm_MotorDirection pan_motor_dir;
-
-    // Axis soft limits (raw encoder units)
-    float pan_lower_limit; // TODO: limit_t struct
-    float pan_upper_limit;
-
-    // Active PID parameters
-    pid_params_t pan_pid_params;
-    uint32_t params_version;
+    uint32_t params_version;  // Bumped when any axis's PID params change
 
     // Global stream
     bool streaming;
@@ -52,6 +69,9 @@ typedef struct {
     // Individual stream toggles
     bool pan_axis_stream;
     bool pan_pid_stream;
+    bool tilt_axis_stream;
+    bool tilt_pid_stream;
+    bool status_stream;
 
 } gimbal_state_t;
 
@@ -61,5 +81,14 @@ typedef struct {
  * @param state Pointer to the gimbal state structure to initialize.
  */
 void setup_gimbal_state(gimbal_state_t *state);
+
+/**
+ * @brief `true` if the axis is fitted: homed, armed, driven and reported.
+ *        An axis that is not stays FREE and needs no limits to arm.
+ */
+bool gimbal_axis_present(opcomms_intcomm_Axis axis);
+
+/** @brief `true` if every present axis has both soft limits set. */
+bool gimbal_state_limits_set(const gimbal_state_t *state);
 
 #endif // GIMBAL_STATE_H

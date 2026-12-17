@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "intcomm.pb.h"
 #include "controls/pid.h"
 #include "software_configuration.h"
 
@@ -11,8 +12,8 @@
  * @brief Represents the saved configuration of the gimbal.
  */
 typedef struct {
-    // Controls gains
-    pid_params_t pan_pid_params;
+    // Controls gains, per axis (indexed by opcomms_intcomm_Axis)
+    pid_params_t pid_params[_opcomms_intcomm_Axis_ARRAYSIZE];
 } gimbal_configuration_t;
 
 /**

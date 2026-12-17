@@ -76,8 +76,12 @@ void test_pid_derivative_low_pass_filter(void) {
     };
     pid_controller_t pid = pid_setup(params, 4096.0f);
 
+    // First update has no previous measurement, so no derivative
+    float out = pid_update(&pid, 0.0f, 0.0f, GIMBAL_360_ROM, GIMBAL_360_ROM, 0.01f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, pid.differentiator);
+
     // Step measurement from 0 -> 20: D = -(2*1.0*(20-0) + 0) / (0.04 + 0.01) = -800.0
-    float out = pid_update(&pid, 0.0f, 20.0f, GIMBAL_360_ROM, GIMBAL_360_ROM, 0.01f);
+    out = pid_update(&pid, 0.0f, 20.0f, GIMBAL_360_ROM, GIMBAL_360_ROM, 0.01f);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, -800.0f, pid.differentiator);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, -800.0f, out);
 
@@ -85,6 +89,27 @@ void test_pid_derivative_low_pass_filter(void) {
     out = pid_update(&pid, 0.0f, 20.0f, GIMBAL_360_ROM, GIMBAL_360_ROM, 0.01f);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, -480.0f, pid.differentiator);
     TEST_ASSERT_FLOAT_WITHIN(0.01f, -480.0f, out);
+}
+
+void test_pid_derivative_no_kick_after_reset_or_across_zero(void) {
+    pid_params_t params = {
+        .Kp = 0.0f, .Ki = 0.0f, .Kd = 1.0f, .tau = 0.02f,
+        .outLimMin = -1000.0f, .outLimMax = 1000.0f,
+        .intLimMin = -50.0f, .intLimMax = 50.0f
+    };
+    pid_controller_t pid = pid_setup(params, 4096.0f);
+
+    // First update after setup, far from zero: no kick
+    pid_update(&pid, 2000.0f, 2000.0f, GIMBAL_DEFAULT_UNSET_ROM, GIMBAL_DEFAULT_UNSET_ROM, 0.01f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, pid.differentiator);
+
+    // Crossing the encoder's zero (4095 -> 1) is a change of 2, not -4094
+    pid_update(&pid, 4095.0f, 4095.0f, GIMBAL_DEFAULT_UNSET_ROM, GIMBAL_DEFAULT_UNSET_ROM, 0.01f);
+    pid_reset(&pid);
+    pid_update(&pid, 4095.0f, 4095.0f, GIMBAL_DEFAULT_UNSET_ROM, GIMBAL_DEFAULT_UNSET_ROM, 0.01f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.0f, pid.differentiator);
+    pid_update(&pid, 1.0f, 1.0f, GIMBAL_DEFAULT_UNSET_ROM, GIMBAL_DEFAULT_UNSET_ROM, 0.01f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -80.0f, pid.differentiator);
 }
 
 void test_pid_rotary_shortest_path_wraparound(void) {
@@ -151,6 +176,7 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pid_proportional_and_output_clamping);
     RUN_TEST(test_pid_integrator_clamping_and_reset);
+    RUN_TEST(test_pid_derivative_no_kick_after_reset_or_across_zero);
     RUN_TEST(test_pid_apply_params_preserves_and_clamps_state);
     RUN_TEST(test_pid_derivative_low_pass_filter);
     RUN_TEST(test_pid_rotary_shortest_path_wraparound);

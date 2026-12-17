@@ -18,6 +18,8 @@
 #ifndef PID_H
 #define PID_H
 
+#include <stdbool.h>
+
 /**
  * @struct pid_params_t
  * @brief Tunable gains and clamp limits for a PID controller.
@@ -52,6 +54,7 @@ typedef struct {
 
     float prevError;        /**< Previous error value */
     float prevMeasurement;  /**< Previous measurement value */
+    bool  hasPrevMeasurement; /**< `false` after setup/reset: no derivative kick on the first update */
 
     float output;           /**< Current output value */
 

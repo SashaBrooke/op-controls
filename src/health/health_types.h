@@ -25,6 +25,7 @@ typedef enum {
     FAULT_SOURCE_RTOS_CONTROL, /**< Control loop, reported by the motor watchdog */
     FAULT_SOURCE_RTOS_HEALTH,  /**< Health manager, reported by the control task */
     FAULT_SOURCE_BOOT,         /**< Raised once at startup */
+    FAULT_SOURCE_HOMING,       /**< Homing failed warnings */
     FAULT_SOURCE_COUNT,
 } fault_source_e;
 

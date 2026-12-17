@@ -81,3 +81,20 @@ in_rotary_limits(float value, float lowerLimit, float upperLimit)
         return ROTARYUTILS_SUCCESS;
     }
 }
+
+/* Wrap a value into [0, maxMeasurement) */
+float
+wrap_rotary(float value, float maxMeasurement)
+{
+    float wrapped = fmodf(value, maxMeasurement);
+    if (wrapped < 0.0f)
+    {
+        wrapped += maxMeasurement;
+    }
+    // Rounding can land a tiny negative value on maxMeasurement itself
+    if (wrapped >= maxMeasurement)
+    {
+        wrapped -= maxMeasurement;
+    }
+    return wrapped;
+}

@@ -21,6 +21,7 @@
 #define PRIORITY_COMMS_TX        3
 #define PRIORITY_HEALTH_MANAGER  6  // Above all comms, so faults disarm promptly
 #define PRIORITY_COMMS_PROCESS   2
+#define PRIORITY_STATE_SYNC      3  // Above command processing, so homing results land promptly
 #define PRIORITY_STREAM          1
 
 // Task stack sizes
@@ -32,11 +33,13 @@
 #define STACK_SIZE_STREAM          1024
 #define STACK_SIZE_COMMS_TX        1024
 #define STACK_SIZE_HEALTH_MANAGER  1024
+#define STACK_SIZE_STATE_SYNC      1024
 
 // Queue lengths
 #define RX_QUEUE_LEN     8
 #define TX_QUEUE_LEN     16
 #define FAULT_QUEUE_LEN  32
+#define HOMING_EVENT_QUEUE_LEN  16 // At most 7 phase changes per axis in a run
 
 void task_manager_init(gimbal_t *gimbal);
 

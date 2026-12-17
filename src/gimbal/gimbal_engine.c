@@ -10,10 +10,14 @@
 void setup_gimbal_engine(gimbal_engine_t *engine, gimbal_configuration_t *config) {
     // Initialize PID controller from saved/default configuration parameters
     engine->pan_position_controller = pid_setup(
-        config->pan_pid_params,
+        config->pid_params[opcomms_intcomm_Axis_PAN],
         (float)AS5600_ANGULAR_RESOLUTION
     );
 
     // Setup pan encoder
     engine->pan_encoder = as5600_setup(PAN_I2C_PORT, PAN_ENC_DIR_PIN, AS5600_CLOCK_WISE);
+
+#if TILT_AXIS_PRESENT
+    engine->tilt_encoder = as5600_setup(TILT_I2C_PORT, TILT_ENC_DIR_PIN, AS5600_CLOCK_WISE);
+#endif
 }

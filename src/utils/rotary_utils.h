@@ -66,4 +66,14 @@ rotaryutils_result_e calculate_rotary_error__limits(float *error,
 rotaryutils_result_e in_rotary_limits(float value, float lowerLimit, 
     float upperLimit);
 
+/**
+ * @brief Wraps a value into [0, `maxMeasurement`).
+ *
+ * @param[in] value The value to wrap (any number of turns either way).
+ * @param[in] maxMeasurement The value at which wrap-around occurs.
+ *
+ * @return The wrapped value.
+ */
+float wrap_rotary(float value, float maxMeasurement);
+
 #endif  // ROTARY_UTILS_H

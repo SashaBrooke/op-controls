@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include "controls/sensor_module.h"
 #include "sensors/as5600.h"
+#include "hardware_configuration.h"
 
 typedef struct {
     float    last_valid_raw;
@@ -11,7 +12,15 @@ typedef struct {
 
 static sensor_axis_state_t s_sensor_state[_opcomms_intcomm_Axis_ARRAYSIZE] = {0};
 
-static bool read_encoder_sample(
+static volatile as5600_t *axis_encoder(opcomms_intcomm_Axis axis, gimbal_t *gimbal) {
+    switch (axis) {
+        case opcomms_intcomm_Axis_PAN:  return &gimbal->engine.pan_encoder;
+        case opcomms_intcomm_Axis_TILT: return &gimbal->engine.tilt_encoder;
+        default:                        return NULL;
+    }
+}
+
+static void read_encoder_sample(
     opcomms_intcomm_Axis axis,
     gimbal_t *gimbal,
     int32_t *out_raw_angle,
@@ -20,17 +29,15 @@ static bool read_encoder_sample(
     *out_read_ok = false;
     *out_raw_angle = 0;
 
-    if (axis == opcomms_intcomm_Axis_PAN) {
-        int32_t raw = as5600_get_raw_angle(&gimbal->engine.pan_encoder);
-        if (raw < 0) {
-            return false;
-        }
+    volatile as5600_t *enc = axis_encoder(axis, gimbal);
+    if (enc == NULL) {
+        return;
+    }
+    int32_t raw = as5600_get_raw_angle(enc);
+    if (raw >= 0) {
         *out_raw_angle = raw;
         *out_read_ok = true;
-        return true;
     }
-
-    return true;
 }
 
 static uint32_t build_encoder_fault_mask(opcomms_intcomm_Axis axis, bool read_ok) {
@@ -79,6 +86,13 @@ sensor_reading_t sensor_module_step(
     sensor_axis_state_t *st = &s_sensor_state[axis];
     int32_t raw_angle = 0;
     bool read_ok = false;
+
+#if !TILT_AXIS_PRESENT
+    // No tilt encoder to read, and nothing to report
+    if (axis == opcomms_intcomm_Axis_TILT) {
+        return out;
+    }
+#endif
 
     read_encoder_sample(axis, gimbal, &raw_angle, &read_ok);
 

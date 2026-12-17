@@ -6,6 +6,7 @@
 #include "semphr.h"
 
 #include "tasks/health_manager_task.h"
+#include "tasks/control_mailbox.h"
 #include "task_context.h"
 #include "task_manager.h"
 #include "controls/control_types.h"
@@ -23,20 +24,7 @@ static link_monitor_t s_link;
 static void enforce_safety_disarm(task_context_t *ctx) {
     if (ctx->gimbal->state.gimbal_mode != opcomms_intcomm_GimbalMode_FREE) {
         ctx->gimbal->state.gimbal_mode = opcomms_intcomm_GimbalMode_FREE;
-
-        control_input_t ctrl_in = {0};
-        xQueuePeek(ctx->controlCmdQueue, &ctrl_in, 0);
-
-        ctrl_in.axes[opcomms_intcomm_Axis_PAN].mode            = opcomms_intcomm_GimbalMode_FREE;
-        ctrl_in.axes[opcomms_intcomm_Axis_PAN].setpoint_raw    = ctx->gimbal->state.pan_position_setpoint;
-        ctrl_in.axes[opcomms_intcomm_Axis_PAN].lower_limit_raw = ctx->gimbal->state.pan_lower_limit;
-        ctrl_in.axes[opcomms_intcomm_Axis_PAN].upper_limit_raw = ctx->gimbal->state.pan_upper_limit;
-        ctrl_in.axes[opcomms_intcomm_Axis_PAN].pid_params      = ctx->gimbal->state.pan_pid_params;
-        ctrl_in.axes[opcomms_intcomm_Axis_PAN].params_version  = ctx->gimbal->state.params_version;
-
-        ctrl_in.axes[opcomms_intcomm_Axis_TILT].mode           = opcomms_intcomm_GimbalMode_FREE;
-
-        xQueueOverwrite(ctx->controlCmdQueue, &ctrl_in);
+        control_mailbox_publish(ctx);  // Every axis FREE
     }
 }
 

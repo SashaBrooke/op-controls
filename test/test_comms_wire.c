@@ -12,8 +12,8 @@ static gimbal_t gimbal;
 void setUp(void) {
     gimbal = (gimbal_t){0};
     setup_gimbal_state(&gimbal.state);
-    gimbal.state.pan_lower_limit = 0.0f;
-    gimbal.state.pan_upper_limit = 4095.0f;
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].lower_limit = 0.0f;
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].upper_limit = 4095.0f;
 }
 
 void tearDown(void) {}
@@ -47,7 +47,7 @@ void test_wire_roundtrip_command_to_ack_and_crc_rejection(void) {
     opcomms_intcomm_Ack ack;
     command_dispatch(&cmd, &gimbal, &ack);
     TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, ack.code);
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2048.0f, gimbal.state.pan_position_setpoint);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2048.0f, gimbal.state.axes[opcomms_intcomm_Axis_PAN].position_setpoint);
 
     wire_frame_t wire_out = {0};
     TEST_ASSERT_TRUE(proto_encode_ack(&ack, &wire_out));

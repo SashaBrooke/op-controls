@@ -26,17 +26,20 @@ void setup_gimbal_configuration(gimbal_configuration_t *config) {
     bool loadedPrevConfig = load_gimbal_configuration(config);
 
     if (!loadedPrevConfig) {
-        // Setup using default values
-        config->pan_pid_params = (pid_params_t){
-            .Kp        = 0.0f,
-            .Ki        = 0.0f,
-            .Kd        = 0.0f,
-            .tau       = 0.0f,
-            .outLimMin = -100.0f,
-            .outLimMax = 100.0f,
-            .intLimMin = 0.0f,
-            .intLimMax = 0.0f
-        };
+        // Setup using default values. A config saved before tilt was added
+        // (pan only) fails the checksum, so it also ends up here
+        for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+            config->pid_params[i] = (pid_params_t){
+                .Kp        = 0.0f,
+                .Ki        = 0.0f,
+                .Kd        = 0.0f,
+                .tau       = 0.0f,
+                .outLimMin = -100.0f,
+                .outLimMax = 100.0f,
+                .intLimMin = 0.0f,
+                .intLimMax = 0.0f
+            };
+        }
     }
 }
 

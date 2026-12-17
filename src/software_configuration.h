@@ -22,4 +22,18 @@
 #define HARDWARE_WATCHDOG_TIMEOUT_MS  100     // Chip resets beyond this
 #define FLASH_WATCHDOG_TIMEOUT_MS     1000    // While saving: must exceed a sector erase and write
 
+// Homing (degrees, seconds). Speeds and settle values need bench tuning
+#define HOMING_TIMEOUT_US              30000000 // HOMING_FAILED warning beyond this
+#define HOMING_SEEK_SPEED_DEG_S        45.0f    // Seeking and clearing switches, and to the middle
+#define HOMING_ACCEL_DEG_S2            90.0f
+#define HOMING_MAX_LEAD_DEG            10.0f    // Target never further than this ahead of the axis
+#define HOMING_MAX_CLEAR_DEG           30.0f    // A switch still pressed after this far has failed
+#define HOMING_SOFT_LIMIT_OFFSET_DEG   5.0f     // Soft limits sit this far inside the switches
+#define HOMING_MIN_ROM_DEG             20.0f    // Switches closer than this fail homing
+#define HOMING_FULL_TURN_MARGIN_DEG    10.0f    // Seeking lower beyond 360 + this means continuous
+#define HOMING_SETTLE_TOL_DEG          0.5f
+#define HOMING_SETTLE_TIME_US          250000   // Still for this long at the end before finishing
+#define HOMING_STOP_HOLD_US            200000   // Drive off this long after a switch trips
+#define HOMING_RELEASE_DEBOUNCE_US     20000    // Switch released for this long counts as clear
+
 #endif // SOFTWARE_CONFIGURATION_H
