@@ -75,6 +75,26 @@ static bool present_axes_in_limits(const gimbal_state_t *state) {
     return true;
 }
 
+/* PID and motion params for every present axis, in protocol units */
+static void fill_config_data(const pid_params_t pid[_opcomms_intcomm_Axis_ARRAYSIZE],
+                             const motion_params_t motion[_opcomms_intcomm_Axis_ARRAYSIZE],
+                             opcomms_intcomm_Ack *ack) {
+    ack->which_response_data = opcomms_intcomm_Ack_config_data_tag;
+    opcomms_intcomm_GimbalConfigData *cfg = &ack->response_data.config_data;
+
+    cfg->has_pan_pid = true;
+    fill_pid_params(&pid[opcomms_intcomm_Axis_PAN], &cfg->pan_pid);
+    cfg->has_pan_motion = true;
+    fill_motion_params(opcomms_intcomm_Axis_PAN, &motion[opcomms_intcomm_Axis_PAN], &cfg->pan_motion);
+
+    if (gimbal_axis_present(opcomms_intcomm_Axis_TILT)) {
+        cfg->has_tilt_pid = true;
+        fill_pid_params(&pid[opcomms_intcomm_Axis_TILT], &cfg->tilt_pid);
+        cfg->has_tilt_motion = true;
+        fill_motion_params(opcomms_intcomm_Axis_TILT, &motion[opcomms_intcomm_Axis_TILT], &cfg->tilt_motion);
+    }
+}
+
 /* Execute gimbal mode transitions, flash persistence, and state/config reads */
 static void handle_system_action(opcomms_intcomm_SystemAction action,
                                  gimbal_t *gimbal,
@@ -146,20 +166,26 @@ static void handle_system_action(opcomms_intcomm_SystemAction action,
             break;
 
         case opcomms_intcomm_SystemAction_CONFIG_READ: {
-            ack->which_response_data = opcomms_intcomm_Ack_config_data_tag;
-            opcomms_intcomm_GimbalConfigData *cfg = &ack->response_data.config_data;
-            cfg->has_pan_pid = true;
-            fill_pid_params(&gimbal->config.pid_params[opcomms_intcomm_Axis_PAN], &cfg->pan_pid);
-            cfg->has_pan_motion = true;
-            fill_motion_params(opcomms_intcomm_Axis_PAN,
-                               &gimbal->config.motion_params[opcomms_intcomm_Axis_PAN], &cfg->pan_motion);
-            if (gimbal_axis_present(opcomms_intcomm_Axis_TILT)) {
-                cfg->has_tilt_pid = true;
-                fill_pid_params(&gimbal->config.pid_params[opcomms_intcomm_Axis_TILT], &cfg->tilt_pid);
-                cfg->has_tilt_motion = true;
-                fill_motion_params(opcomms_intcomm_Axis_TILT,
-                                   &gimbal->config.motion_params[opcomms_intcomm_Axis_TILT], &cfg->tilt_motion);
+            // Saved in flash
+            pid_params_t pid[_opcomms_intcomm_Axis_ARRAYSIZE];
+            motion_params_t motion[_opcomms_intcomm_Axis_ARRAYSIZE];
+            for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+                pid[i]    = gimbal->config.pid_params[i];
+                motion[i] = gimbal->config.motion_params[i];
             }
+            fill_config_data(pid, motion, ack);
+            break;
+        }
+
+        case opcomms_intcomm_SystemAction_CONFIG_READ_ACTIVE: {
+            // In use now, including changes not yet saved
+            pid_params_t pid[_opcomms_intcomm_Axis_ARRAYSIZE];
+            motion_params_t motion[_opcomms_intcomm_Axis_ARRAYSIZE];
+            for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+                pid[i]    = gimbal->state.axes[i].pid_params;
+                motion[i] = gimbal->state.axes[i].motion_params;
+            }
+            fill_config_data(pid, motion, ack);
             break;
         }
 
@@ -186,6 +212,14 @@ static void handle_system_action(opcomms_intcomm_SystemAction action,
                 fill_axis_limits(opcomms_intcomm_Axis_TILT, tilt, &st->tilt_limits);
                 st->tilt_homing_phase  = tilt->homing_phase;
             }
+            st->has_stream_flags = true;
+            st->stream_flags = (opcomms_intcomm_StreamFlags){
+                .pan_axis_stream  = gimbal->state.pan_axis_stream,
+                .pan_pid_stream   = gimbal->state.pan_pid_stream,
+                .tilt_axis_stream = gimbal->state.tilt_axis_stream,
+                .tilt_pid_stream  = gimbal->state.tilt_pid_stream,
+                .status_stream    = gimbal->state.status_stream,
+            };
             st->streaming_global = gimbal->state.streaming;
             st->stream_rate_hz   = gimbal->state.stream_rate;
             break;

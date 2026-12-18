@@ -156,7 +156,7 @@ to `HOMING`.
 | `CLEAR_LOWER` | Up at fixed speed | Lower switch released for 20 ms | Upper |
 | `SEEK_UPPER` | Up at fixed speed | Upper switch trips | Lower |
 | `CLEAR_UPPER` | Trapezoidal, towards the middle | Upper switch released for 20 ms | Lower |
-| `SEEK_MIDDLE` | Trapezoidal to the middle, then holds it | Every homing axis has been still at its middle for 250 ms at the same time | Either |
+| `SEEK_MIDDLE` | Trapezoidal to the middle, then holds it | Every homing axis has been within 3.5 deg of its middle for 500 ms at the same time | Either |
 | `DONE` | Holds the middle (drive on) | The gimbal goes `FREE` (immediately after) | Either |
 | `FAILED` | Drive off | Next run | None |
 
@@ -173,9 +173,10 @@ to `HOMING`.
   are no switches. The axis ramps to a stop, holds there, and finishes with
   `GIMBAL_360_ROM` limits.
 - **Finishing together:** an axis that reaches its middle holds it with the
-  drive on and waits. Once every homing axis has been settled (within 0.5 deg)
-  for 250 ms at the same time, the control task moves them all to `DONE` in
-  one cycle. An axis pushed off its middle starts its 250 ms again. An axis
+  drive on and waits. Once every homing axis has been settled (within 3.5 deg,
+  as on `main`) for 500 ms at the same time, the control task moves them all
+  to `DONE` in one cycle. An axis pushed off its middle starts its 500 ms
+  again. An axis
   that is waiting cannot time out; only the one still homing can.
 - **Results are applied only at the end, all together**: when every present
   axis is `DONE`, the state sync task sets every axis's hardware limits (where
@@ -257,7 +258,8 @@ In `ARMED`, each axis follows its setpoint through the motion planner
 
 Everything below is per axis, set at runtime, and kept by `CONFIG_SAVE` (only
 in `FREE`). Each `*Revert` command restores the saved values. `CONFIG_READ`
-returns the saved values.
+returns the saved values, `CONFIG_READ_ACTIVE` the values in use now
+(including unsaved changes), in the same format.
 
 | Setting | Units | Set with | Default |
 |---|---|---|---|

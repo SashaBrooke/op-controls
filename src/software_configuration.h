@@ -32,8 +32,8 @@
 #define HOMING_SOFT_LIMIT_OFFSET_DEG   5.0f     // Soft limits sit this far inside the switches
 #define HOMING_MIN_ROM_DEG             20.0f    // Switches closer than this fail homing
 #define HOMING_FULL_TURN_MARGIN_DEG    10.0f    // Seeking lower beyond 360 + this means continuous
-#define HOMING_SETTLE_TOL_DEG          0.5f
-#define HOMING_SETTLE_TIME_US          250000   // Still for this long at the end before finishing
+#define HOMING_SETTLE_TOL_DEG          3.5f     // As on main (40 counts), which was tested on hardware
+#define HOMING_SETTLE_TIME_US          500000   // Every homing axis settled together for this long before finishing
 #define HOMING_STOP_HOLD_US            200000   // Drive off this long after a switch trips
 #define HOMING_RELEASE_DEBOUNCE_US     20000    // Switch released for this long counts as clear
 

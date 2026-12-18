@@ -650,6 +650,41 @@ void test_motion_params_set_save_read_and_revert(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 1024.0f, active->max_vel);
 }
 
+void test_active_config_read_shows_unsaved_changes(void) {
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].pid_params.Kp = 9.0f;
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].pid_params.Kv = 0.03f;
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].motion_params.max_vel = 1024.0f;  // 90 deg/s
+
+    opcomms_intcomm_Ack active = dispatch_action(opcomms_intcomm_SystemAction_CONFIG_READ_ACTIVE);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, active.code);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_Ack_config_data_tag, active.which_response_data);
+    TEST_ASSERT_EQUAL_FLOAT(9.0f,  active.response_data.config_data.pan_pid.kp);
+    TEST_ASSERT_EQUAL_FLOAT(0.03f, active.response_data.config_data.pan_pid.kv);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.0f, active.response_data.config_data.pan_motion.max_vel);
+
+    // The saved config is unchanged until CONFIG_SAVE
+    opcomms_intcomm_Ack saved = dispatch_action(opcomms_intcomm_SystemAction_CONFIG_READ);
+    TEST_ASSERT_EQUAL_FLOAT(1.5f, saved.response_data.config_data.pan_pid.kp);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 360.0f, saved.response_data.config_data.pan_motion.max_vel);
+}
+
+void test_gimbal_read_reports_stream_flags(void) {
+    gimbal.state.pan_axis_stream  = false;
+    gimbal.state.pan_pid_stream   = true;
+    gimbal.state.tilt_axis_stream = true;
+    gimbal.state.tilt_pid_stream  = false;
+    gimbal.state.status_stream    = false;
+
+    opcomms_intcomm_Ack ack = dispatch_action(opcomms_intcomm_SystemAction_GIMBAL_READ);
+    const opcomms_intcomm_GimbalStateData *st = &ack.response_data.state_data;
+    TEST_ASSERT_TRUE(st->has_stream_flags);
+    TEST_ASSERT_FALSE(st->stream_flags.pan_axis_stream);
+    TEST_ASSERT_TRUE(st->stream_flags.pan_pid_stream);
+    TEST_ASSERT_TRUE(st->stream_flags.tilt_axis_stream);
+    TEST_ASSERT_FALSE(st->stream_flags.tilt_pid_stream);
+    TEST_ASSERT_FALSE(st->stream_flags.status_stream);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_arm_and_free_lifecycle);
@@ -672,6 +707,8 @@ int main(void) {
     RUN_TEST(test_setpoint_with_velocity_is_a_new_target);
     RUN_TEST(test_kv_is_set_with_the_pid_params);
     RUN_TEST(test_motion_params_set_save_read_and_revert);
+    RUN_TEST(test_active_config_read_shows_unsaved_changes);
+    RUN_TEST(test_gimbal_read_reports_stream_flags);
 #if TILT_AXIS_PRESENT
     RUN_TEST(test_tilt_setpoint_and_pid_commands);
 #endif

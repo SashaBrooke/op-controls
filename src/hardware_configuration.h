@@ -31,8 +31,8 @@
 #define PAN_ENC_DIR_PIN          3
 #define PAN_PWM_PIN              6
 #define PAN_MOTOR_DIR_PIN        8
-#define PAN_LOWER_LIMIT_PIN      17
-#define PAN_UPPER_LIMIT_PIN      16
+#define PAN_LOWER_LIMIT_PIN      15
+#define PAN_UPPER_LIMIT_PIN      14
 
 // Tilt hardware. Not assigned yet: define these before enabling tilt
 //   TILT_I2C_PORT, TILT_I2C_SDA_PIN, TILT_I2C_SCL_PIN (own bus: AS5600s share an address)

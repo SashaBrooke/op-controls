@@ -99,6 +99,37 @@ def motion_text(m) -> str:
     return (f"vel={m.max_vel:.1f} acc={m.max_accel:.1f} "
             f"homing vel={m.homing_vel:.1f} acc={m.homing_accel:.1f}")
 
+STREAM_FLAGS = {
+    "pan_axis": "pan_axis_stream",
+    "pan_pid": "pan_pid_stream",
+    "tilt_axis": "tilt_axis_stream",
+    "tilt_pid": "tilt_pid_stream",
+    "status": "status_stream",
+}
+
+def parse_on_off(text: str) -> bool:
+    if text.lower() in ("on", "1", "true"):
+        return True
+    if text.lower() in ("off", "0", "false"):
+        return False
+    raise ValueError(f"'{text}' is not on/off")
+
+def parse_stream_command(text: str) -> pb.StreamCommand:
+    """Only what is given is sent, so everything else stays as it is.
+    'on'/'off' = global streaming, a number = rate (Hz), flag=on|off = one stream."""
+    sc = pb.StreamCommand()
+    for token in text.split():
+        if "=" in token:
+            name, value = token.split("=", 1)
+            if name not in STREAM_FLAGS:
+                raise ValueError(f"unknown stream '{name}' (use {', '.join(STREAM_FLAGS)})")
+            setattr(sc, STREAM_FLAGS[name], parse_on_off(value))
+        elif token.isdigit():
+            sc.stream_rate_hz = int(token)
+        else:
+            sc.global_streaming = parse_on_off(token)
+    return sc
+
 def bit_names(enum, mask: int) -> str:
     names = [name for name, bit in enum.items() if mask >> bit & 1]
     return ",".join(names) or "none"
@@ -177,8 +208,14 @@ class CommsTUI:
             elif resp_type == "state_data":
                 s = ack.state_data
                 mode_name = pb.GimbalMode.Name(s.mode)
+                f = s.stream_flags
+                flags = ",".join(name for name, on in (
+                    ("pan_axis", f.pan_axis_stream), ("pan_pid", f.pan_pid_stream),
+                    ("tilt_axis", f.tilt_axis_stream), ("tilt_pid", f.tilt_pid_stream),
+                    ("status", f.status_stream)) if on) or "none"
                 extra = (f" | Mode={mode_name} Angle={s.pan_current_angle:.1f} "
-                         f"Setpt={s.pan_setpoint:.1f} Rate={s.stream_rate_hz}Hz"
+                         f"Setpt={s.pan_setpoint:.1f} Rate={s.stream_rate_hz}Hz "
+                         f"Streaming={'on' if s.streaming_global else 'off'} ({flags})"
                          f" | Pan {pb.HomingPhase.Name(s.pan_homing_phase)} {limits_text(s.pan_limits)}"
                          + (f" | Tilt {pb.HomingPhase.Name(s.tilt_homing_phase)} "
                             f"Angle={s.tilt_current_angle:.1f} Setpt={s.tilt_setpoint:.1f} "
@@ -266,6 +303,8 @@ class CommsTUI:
                 self.send_command(pb.Command(system_action=pb.GIMBAL_READ))
             elif ch == ord("4"):
                 self.send_command(pb.Command(system_action=pb.CONFIG_READ))
+            elif ch in (ord("a"), ord("A")):
+                self.send_command(pb.Command(system_action=pb.CONFIG_READ_ACTIVE))
             elif ch == ord("5"):
                 self.send_command(pb.Command(system_action=pb.CONFIG_SAVE))
             elif ch == ord("0"):
@@ -304,23 +343,13 @@ class CommsTUI:
                     except (ValueError, IndexError):
                         self.log("Invalid setpoint")
             elif ch == ord("7"):
-                val = self.prompt_input(stdscr, "Stream [on/off] & Rate Hz (e.g. 'on 50' or 'off'): ")
+                val = self.prompt_input(
+                    stdscr, "Stream: on|off, Hz, and/or flag=on|off (e.g. 'on 50 pan_pid=on status=off'): ")
                 if val:
                     try:
-                        parts = val.split()
-                        enable = parts[0].lower() in ("on", "1", "true")
-                        rate = int(parts[1]) if len(parts) > 1 else 20
-                        cmd = pb.Command(stream_command=pb.StreamCommand(
-                            global_streaming=enable,
-                            stream_rate_hz=rate,
-                            pan_axis_stream=enable,
-                            pan_pid_stream=enable,
-                            tilt_axis_stream=enable,
-                            tilt_pid_stream=enable,
-                        ))
-                        self.send_command(cmd)
-                    except ValueError:
-                        self.log("Invalid stream rate integer")
+                        self.send_command(pb.Command(stream_command=parse_stream_command(val)))
+                    except ValueError as e:
+                        self.log(f"Stream: {e}")
             elif ch == ord("8"):
                 val = self.prompt_input(stdscr, "Set PID [pan|tilt] 'Kp Ki Kd [Kv]' (e.g. '2.5 0.1 0.05'): ")
                 if val:
@@ -350,7 +379,7 @@ class CommsTUI:
 
         stdscr.addstr(0, 0, "=== OHPOSSUM CONTROLS - USB CDC PROTOCOL TUI ==="[:w-1], curses.A_BOLD)
         menu = (
-            "[1] Arm  [2] Free  [3] Read State  [4] Read Config  [5] Save Config\n"
+            "[1] Arm  [2] Free  [3] Read State  [4] Read Saved Config  [A] Read Active Config  [5] Save Config\n"
             "[6] Setpoint  [7] Stream On/Off + Hz  [8] Set PID  [9] Revert PID  [0] Read Health\n"
             "[H] Home  [M] Set Motion  [R] Revert Motion  [Q] Quit"
         )

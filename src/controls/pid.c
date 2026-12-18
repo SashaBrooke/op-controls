@@ -80,7 +80,10 @@ void pid_reset(volatile pid_controller_t *pid) {
 /* Update the PID controller */
 float pid_update(volatile pid_controller_t *pid, float setpoint, float measurement,
                  float lowerLimit, float upperLimit, float dt) {
-    if (pid == NULL || dt <= 0.0f) {
+    if (pid == NULL) {
+        return NO_OUTPUT;
+    }
+    if (dt <= 0.0f) {
         pid->output = NO_OUTPUT;
         return pid->output;
     }
