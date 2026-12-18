@@ -31,8 +31,8 @@
 /** Distances in raw units, speeds in raw units / sec */
 typedef struct {
     float    full_turn;            /**< Raw units in one turn */
-    float    seek_vel;             /**< Speed while seeking or clearing a switch */
-    float    accel;                /**< Acceleration for every homing move */
+    float    seek_vel;             /**< Default speed while seeking or clearing a switch */
+    float    accel;                /**< Default acceleration for every homing move */
     float    max_lead;             /**< Furthest the target may lead the measured position */
     float    max_clear_dist;       /**< Furthest to travel before a pressed switch releases */
     float    soft_limit_offset;    /**< Soft limits sit this far inside the switches */
@@ -54,10 +54,13 @@ typedef struct {
     float                      measured_raw;
     float                      dt_sec;
     uint64_t                   now_us;
+    float                      seek_vel;      /**< Tuned speed; used from the start of a run if > 0 */
+    float                      accel;         /**< Tuned acceleration; likewise */
 } homing_input_t;
 
 typedef struct {
     float                       target_raw;
+    float                       velocity_raw;    /**< Planned velocity (raw units / sec), for feedforward */
     bool                        drive_enabled;
     opcomms_intcomm_HomingPhase phase;
     bool                        ready;           /**< Settled at the end: call homing_module_finish() once every axis is */

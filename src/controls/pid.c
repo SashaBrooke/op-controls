@@ -52,6 +52,7 @@ void pid_apply_params(volatile pid_controller_t *pid, const pid_params_t *params
     pid->params.outLimMax = params->outLimMax;
     pid->params.intLimMin = params->intLimMin;
     pid->params.intLimMax = params->intLimMax;
+    pid->params.Kv        = params->Kv;
 
     // Re-clamp existing integrator to new bounds
     if (pid->integrator > pid->params.intLimMax) {
@@ -173,4 +174,19 @@ float pid_normalise_output(volatile pid_controller_t *pid, float newMin, float n
     return ((pid->output - pid->params.outLimMin) / 
         (pid->params.outLimMax - pid->params.outLimMin) * 
         (newMax - newMin) + newMin);
+}
+
+/* Add velocity feedforward and clamp to the output limits */
+float pid_add_feedforward(const volatile pid_controller_t *pid, float output, float velocity) {
+    if (pid == NULL) {
+        return NO_OUTPUT;
+    }
+
+    float total = output + pid->params.Kv * velocity;
+    if (total > pid->params.outLimMax) {
+        total = pid->params.outLimMax;
+    } else if (total < pid->params.outLimMin) {
+        total = pid->params.outLimMin;
+    }
+    return total;
 }

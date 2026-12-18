@@ -172,11 +172,26 @@ void test_pid_normalise_output(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 750.0f, norm);
 }
 
+void test_pid_feedforward_adds_kv_times_velocity_and_clamps(void) {
+    pid_params_t params = {
+        .Kp = 0.0f, .outLimMin = -100.0f, .outLimMax = 100.0f, .Kv = 0.05f,
+    };
+    pid_controller_t pid = pid_setup(params, 4096.0f);
+
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 15.0f, pid_add_feedforward(&pid, 5.0f, 200.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, -100.0f, pid_add_feedforward(&pid, -50.0f, -2000.0f));
+
+    // Kv 0 (the default) changes nothing
+    pid.params.Kv = 0.0f;
+    TEST_ASSERT_FLOAT_WITHIN(0.001f, 5.0f, pid_add_feedforward(&pid, 5.0f, 200.0f));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_pid_proportional_and_output_clamping);
     RUN_TEST(test_pid_integrator_clamping_and_reset);
     RUN_TEST(test_pid_derivative_no_kick_after_reset_or_across_zero);
+    RUN_TEST(test_pid_feedforward_adds_kv_times_velocity_and_clamps);
     RUN_TEST(test_pid_apply_params_preserves_and_clamps_state);
     RUN_TEST(test_pid_derivative_low_pass_filter);
     RUN_TEST(test_pid_rotary_shortest_path_wraparound);

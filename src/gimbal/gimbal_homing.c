@@ -17,8 +17,8 @@ gimbal_homing_start_e gimbal_homing_start(gimbal_state_t *state) {
         ax->upper_limit       = GIMBAL_DEFAULT_UNSET_ROM;
         ax->lower_hw_limit    = GIMBAL_DEFAULT_UNSET_ROM;
         ax->upper_hw_limit    = GIMBAL_DEFAULT_UNSET_ROM;
-        ax->position_setpoint = GIMBAL_DEFAULT_UNSET_ROM;
         ax->homing_phase      = opcomms_intcomm_HomingPhase_IDLE;
+        gimbal_axis_set_setpoint(ax, GIMBAL_DEFAULT_UNSET_ROM, 0.0f);
     }
     state->homing_seq++;
     state->gimbal_mode = opcomms_intcomm_GimbalMode_HOMING;
@@ -45,7 +45,7 @@ static void apply_results(gimbal_state_t *state, const gimbal_homing_run_t *run)
         ax->upper_hw_limit    = r->hw_upper_raw;
         ax->lower_limit       = r->sw_lower_raw;
         ax->upper_limit       = r->sw_upper_raw;
-        ax->position_setpoint = r->final_raw;
+        gimbal_axis_set_setpoint(ax, r->final_raw, 0.0f);
     }
 }
 

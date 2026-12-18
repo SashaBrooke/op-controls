@@ -8,7 +8,7 @@
 #include "task_context.h"
 #include "gimbal/gimbal_homing.h"
 #include "comms/packet.h"
-#include "comms/proto_codec.h"
+#include "comms/stream.h"
 
 void gimbal_state_sync_task(void *pvParameters) {
     task_context_t *ctx = (task_context_t *)pvParameters;
@@ -29,12 +29,14 @@ void gimbal_state_sync_task(void *pvParameters) {
         }
         bool send_status = applied.status_changed && state->status_stream;
         opcomms_intcomm_GimbalMode mode = state->gimbal_mode;
-        opcomms_intcomm_HomingPhase pan_phase  = state->axes[opcomms_intcomm_Axis_PAN].homing_phase;
-        opcomms_intcomm_HomingPhase tilt_phase = state->axes[opcomms_intcomm_Axis_TILT].homing_phase;
+        opcomms_intcomm_HomingPhase phases[_opcomms_intcomm_Axis_ARRAYSIZE];
+        for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+            phases[i] = state->axes[i].homing_phase;
+        }
         xSemaphoreGive(ctx->gimbalMutex);
 
         // Sent on every change, not just at the stream rate, so no phase is missed
-        if (send_status && proto_encode_gimbal_status(mode, pan_phase, tilt_phase, &tx_wire)) {
+        if (send_status && stream_encode_gimbal_status(mode, phases, &tx_wire)) {
             xQueueSend(ctx->txQueue, &tx_wire, 0);
         }
     }

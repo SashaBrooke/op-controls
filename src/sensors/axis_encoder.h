@@ -18,4 +18,11 @@ float axis_counts_per_turn(opcomms_intcomm_Axis axis);
 float axis_raw_to_degrees(opcomms_intcomm_Axis axis, float raw);
 float axis_degrees_to_raw(opcomms_intcomm_Axis axis, float degrees);
 
+/**
+ * @brief Like axis_raw_to_degrees(), but passes the negative markers
+ *        (GIMBAL_DEFAULT_UNSET_ROM, GIMBAL_360_ROM) through unchanged.
+ *        For setpoints and limits.
+ */
+float axis_angle_to_degrees(opcomms_intcomm_Axis axis, float raw);
+
 #endif // AXIS_ENCODER_H

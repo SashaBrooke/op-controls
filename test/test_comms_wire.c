@@ -50,7 +50,7 @@ void test_wire_roundtrip_command_to_ack_and_crc_rejection(void) {
     TEST_ASSERT_FLOAT_WITHIN(0.01f, 2048.0f, gimbal.state.axes[opcomms_intcomm_Axis_PAN].position_setpoint);
 
     wire_frame_t wire_out = {0};
-    TEST_ASSERT_TRUE(proto_encode_ack(&ack, &wire_out));
+    TEST_ASSERT_TRUE(command_encode_ack(&ack, &wire_out));
     TEST_ASSERT_GREATER_THAN(3, wire_out.len);
 
     // 4. Corrupt one payload byte in wire_in and verify CRC rejection

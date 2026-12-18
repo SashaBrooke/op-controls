@@ -20,7 +20,7 @@ void setUp(void) {
 void tearDown(void) {}
 
 static motion_plan_t step(float measured) {
-    return motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, false, measured, DT);
+    return motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, false, measured, DT, 0);
 }
 
 /* Follows its own targets exactly, so the plan is the whole path */
@@ -82,13 +82,81 @@ void test_drive_off_unless_armed_or_with_a_fault(void) {
     TEST_ASSERT_EQUAL_FLOAT(1234.0f, plan.target_raw);
 
     cmd.mode = opcomms_intcomm_GimbalMode_ARMED;
-    plan = motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, true, 1234.0f, DT);
+    plan = motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, true, 1234.0f, DT, 0);
     TEST_ASSERT_FALSE(plan.drive_enabled);
 }
 
 void test_axis_without_full_turn_is_never_driven(void) {
     motion_module_init(opcomms_intcomm_Axis_PAN, 0.0f);
     cmd.setpoint_raw = 100.0f;
+    TEST_ASSERT_FALSE(step(50.0f).drive_enabled);
+}
+
+/* Follows its own targets exactly, with time moving on */
+static uint64_t now_us;
+static float follow(float pos, int steps, float max_allowed) {
+    for (int i = 0; i < steps; i++) {
+        motion_plan_t plan = motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, false, pos, DT, now_us);
+        TEST_ASSERT_TRUE(plan.drive_enabled);
+        TEST_ASSERT_TRUE(plan.target_raw <= max_allowed + 0.01f);
+        pos = plan.target_raw;
+        now_us += 1000;
+    }
+    return pos;
+}
+
+void test_moving_target_is_moved_on_between_updates(void) {
+    cmd.lower_limit_raw = 100.0f;
+    cmd.upper_limit_raw = 4000.0f;
+    cmd.setpoint_raw = 1000.0f;
+    cmd.setpoint_vel_raw = 200.0f;
+    cmd.setpoint_seq = 1;
+    now_us = 5000000;
+
+    // 200 ms later the target is 40 counts on, and the plan moves at its speed
+    float pos = follow(1000.0f, 200, 4000.0f);
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, 1040.0f, pos);
+    motion_plan_t plan = motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, false, pos, DT, now_us);
+    TEST_ASSERT_FLOAT_WITHIN(2.0f, 200.0f, plan.velocity_raw);
+}
+
+void test_stale_target_stops_where_it_had_got_to(void) {
+    cmd.lower_limit_raw = 100.0f;
+    cmd.upper_limit_raw = 4000.0f;
+    cmd.setpoint_raw = 1000.0f;
+    cmd.setpoint_vel_raw = 200.0f;
+    cmd.setpoint_seq = 1;
+    now_us = 5000000;
+
+    // No new setpoint for 2 s: moved on for 250 ms (50 counts), then held
+    float pos = follow(1000.0f, 2000, 4000.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1050.0f, pos);
+    motion_plan_t plan = motion_module_step(opcomms_intcomm_Axis_PAN, &cmd, false, pos, DT, now_us);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, plan.velocity_raw);
+
+    // A new setpoint is timed from when it arrives
+    cmd.setpoint_raw = 2000.0f;
+    cmd.setpoint_vel_raw = -100.0f;
+    cmd.setpoint_seq = 2;
+    pos = follow(pos, 3000, 4000.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1975.0f, pos);
+}
+
+void test_target_moving_out_of_the_limits_stops_at_the_soft_limit(void) {
+    cmd.lower_limit_raw = 1000.0f;
+    cmd.upper_limit_raw = 2000.0f;
+    cmd.setpoint_raw = 1900.0f;
+    cmd.setpoint_vel_raw = 900.0f;  // Heading well past the upper limit
+    cmd.setpoint_seq = 1;
+    now_us = 5000000;
+
+    float pos = follow(1500.0f, 2000, 2000.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2000.0f, pos);
+}
+
+void test_invalid_motion_params_never_drive(void) {
+    cmd.setpoint_raw = 100.0f;
+    cmd.motion_params.max_vel = 0.0f;
     TEST_ASSERT_FALSE(step(50.0f).drive_enabled);
 }
 
@@ -99,5 +167,9 @@ int main(void) {
     RUN_TEST(test_bounded_limits_without_wrap);
     RUN_TEST(test_drive_off_unless_armed_or_with_a_fault);
     RUN_TEST(test_axis_without_full_turn_is_never_driven);
+    RUN_TEST(test_moving_target_is_moved_on_between_updates);
+    RUN_TEST(test_stale_target_stops_where_it_had_got_to);
+    RUN_TEST(test_target_moving_out_of_the_limits_stops_at_the_soft_limit);
+    RUN_TEST(test_invalid_motion_params_never_drive);
     return UNITY_END();
 }

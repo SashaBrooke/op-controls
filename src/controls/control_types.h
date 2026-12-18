@@ -7,15 +7,14 @@
 #include "intcomm.pb.h"
 #include "gimbal/gimbal_state.h"
 #include "controls/pid.h"
+#include "controls/motion_params.h"
 
-typedef struct {
-    float                          max_vel;   /**< Max profile velocity (raw units / sec) */
-    float                          max_accel; /**< Max profile acceleration/deceleration (raw units / sec^2) */
-} motion_params_t;
 
 typedef struct {
     opcomms_intcomm_GimbalMode     mode;
     float                          setpoint_raw;
+    float                          setpoint_vel_raw; /**< Target velocity (raw units / sec), 0 = stationary */
+    uint32_t                       setpoint_seq;     /**< Bumped with each new setpoint, to time it from */
     float                          lower_limit_raw;
     float                          upper_limit_raw;
     pid_params_t                   pid_params;
@@ -32,7 +31,10 @@ typedef struct {
     float                          p_term;
     float                          i_term;
     float                          d_term;
-    float                          pid_output;
+    float                          pid_output;       /**< PID only, before feedforward */
+    float                          feedforward;      /**< Kv * planned velocity */
+    float                          total_output;     /**< Drives the motor (pid_output + feedforward, clamped) */
+    float                          setpoint_vel_raw; /**< Planned velocity (raw units / sec) */
 } axis_control_output_t;
 
 typedef struct {

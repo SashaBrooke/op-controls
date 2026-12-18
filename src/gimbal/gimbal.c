@@ -16,6 +16,7 @@ void setup_gimbal(gimbal_t *gimbal) {
     gimbal_state_t *state = &gimbal->state;
     setup_gimbal_state(state);
     for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
-        state->axes[i].pid_params = config->pid_params[i];
+        state->axes[i].pid_params    = config->pid_params[i];
+        state->axes[i].motion_params = config->motion_params[i];
     }
 }

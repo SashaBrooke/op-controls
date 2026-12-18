@@ -14,6 +14,7 @@
 #include "gimbal_configuration.h"
 #include "health/motor_watchdog.h"
 #include "sensors/as5600.h"
+#include "sensors/axis_encoder.h"
 #include "utils/time_utils.h"
 #include "software_configuration.h"
 
@@ -26,9 +27,10 @@ void setup_gimbal_configuration(gimbal_configuration_t *config) {
     bool loadedPrevConfig = load_gimbal_configuration(config);
 
     if (!loadedPrevConfig) {
-        // Setup using default values. A config saved before tilt was added
-        // (pan only) fails the checksum, so it also ends up here
+        // Setup using default values. A config saved in an older layout fails
+        // the checksum, so it also ends up here
         for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+            config->motion_params[i] = default_motion_params((opcomms_intcomm_Axis)i);
             config->pid_params[i] = (pid_params_t){
                 .Kp        = 0.0f,
                 .Ki        = 0.0f,
@@ -37,10 +39,20 @@ void setup_gimbal_configuration(gimbal_configuration_t *config) {
                 .outLimMin = -100.0f,
                 .outLimMax = 100.0f,
                 .intLimMin = 0.0f,
-                .intLimMax = 0.0f
+                .intLimMax = 0.0f,
+                .Kv        = 0.0f
             };
         }
     }
+}
+
+motion_params_t default_motion_params(opcomms_intcomm_Axis axis) {
+    return (motion_params_t){
+        .max_vel      = axis_degrees_to_raw(axis, MOTION_MAX_SPEED_DEG_S),
+        .max_accel    = axis_degrees_to_raw(axis, MOTION_MAX_ACCEL_DEG_S2),
+        .homing_vel   = axis_degrees_to_raw(axis, HOMING_SEEK_SPEED_DEG_S),
+        .homing_accel = axis_degrees_to_raw(axis, HOMING_ACCEL_DEG_S2),
+    };
 }
 
 /* Load gimbal configuration from non-volatile flash memory */

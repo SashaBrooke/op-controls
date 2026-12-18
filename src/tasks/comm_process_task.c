@@ -40,7 +40,7 @@ void comm_process_task(void *pvParameters) {
 
                 xSemaphoreGive(ctx->gimbalMutex);
 
-                if (proto_encode_ack(&ack, &tx_wire)) {
+                if (command_encode_ack(&ack, &tx_wire)) {
                     xQueueSend(ctx->txQueue, &tx_wire, pdMS_TO_TICKS(10));
                 }
             }

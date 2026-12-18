@@ -90,6 +90,61 @@ float motion_profile_velocity(motion_profile_t *p, float v_target, float measure
     return p->pos;
 }
 
+/*
+ * Fastest speed that can still stop within `dist` at `a_max`. Stepping the
+ * position every `dt` adds about v * dt / 2 to the continuous stopping
+ * distance v^2 / (2 a), so solve v^2 / (2 a) + v dt / 2 = dist for v.
+ * Also never more than closes the gap in one step.
+ */
+static float stopping_speed(float dist, float a_max, float dt) {
+    if (dist <= 0.0f) {
+        return 0.0f;
+    }
+    float half_step = 0.5f * a_max * dt;
+    float v = sqrtf(half_step * half_step + 2.0f * a_max * dist) - half_step;
+    return fminf(v, dist / dt);
+}
+
+float motion_profile_track(motion_profile_t *p, float goal, float goal_vel, float measured,
+                           float v_max, float a_max, float lower, float upper, float dt) {
+    if (p == NULL) {
+        return measured;
+    }
+    start_if_inactive(p, measured);
+    if (dt <= 0.0f || v_max <= 0.0f || a_max <= 0.0f) {
+        return p->pos;
+    }
+
+    float err = goal - p->pos;
+
+    // A still goal, reached slowly enough: settle exactly on it
+    if (goal_vel == 0.0f && fabsf(err) <= GOAL_SNAP_DIST && fabsf(p->vel) <= a_max * dt) {
+        p->pos = goal;
+        p->vel = 0.0f;
+        return p->pos;
+    }
+
+    float v_des = goal_vel + copysignf(stopping_speed(fabsf(err), a_max, dt), err);
+    v_des = fmaxf(-v_max, fminf(v_max, v_des));
+
+    // Always able to stop before a bound
+    v_des = fminf(v_des, stopping_speed(upper - p->pos, a_max, dt));
+    v_des = fmaxf(v_des, -stopping_speed(p->pos - lower, a_max, dt));
+
+    float max_dv = a_max * dt;
+    p->vel += fmaxf(-max_dv, fminf(max_dv, v_des - p->vel));
+    p->pos += p->vel * dt;
+
+    if (p->pos > upper) {
+        p->pos = upper;
+        p->vel = fminf(p->vel, 0.0f);
+    } else if (p->pos < lower) {
+        p->pos = lower;
+        p->vel = fmaxf(p->vel, 0.0f);
+    }
+    return p->pos;
+}
+
 bool motion_profile_at_goal(const motion_profile_t *p, float goal) {
     return p != NULL && p->active && p->vel == 0.0f && p->pos == goal;
 }

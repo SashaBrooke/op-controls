@@ -58,6 +58,8 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
         ${FW_SOURCE_DIR}/comms/link_monitor.c
         ${FW_SOURCE_DIR}/comms/packet.c
         ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/comms/stream.c
+        ${FW_SOURCE_DIR}/comms/fault_report.c
         ${FW_SOURCE_DIR}/controls/controller_module.c
         ${FW_SOURCE_DIR}/controls/homing_module.c
         ${FW_SOURCE_DIR}/controls/limit_module.c
@@ -213,11 +215,29 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
         ${FW_SOURCE_DIR}/comms/packet.c
     )
 
+    add_unity_test(test_stream
+        ${TEST_SOURCE_DIR}/test_stream.c
+        ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
+        ${FW_SOURCE_DIR}/comms/stream.c
+        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/comms/packet.c
+        ${FW_SOURCE_DIR}/sensors/axis_encoder.c
+    )
+
+    add_unity_test(test_fault_report
+        ${TEST_SOURCE_DIR}/test_fault_report.c
+        ${FW_SOURCE_DIR}/comms/fault_report.c
+        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/comms/packet.c
+    )
+
     add_unity_test(test_command
         ${TEST_SOURCE_DIR}/test_command.c
         ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
         ${TEST_SOURCE_DIR}/mocks/mock_gimbal_configuration.c
         ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/comms/packet.c
         ${FW_SOURCE_DIR}/sensors/axis_encoder.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c
@@ -284,6 +304,8 @@ elseif(TARGET_GROUP STREQUAL "TESTING")
         ${TEST_SOURCE_DIR}/mocks/mock_as5600.c
         ${TEST_SOURCE_DIR}/mocks/mock_gimbal_configuration.c
         ${FW_SOURCE_DIR}/comms/command.c
+        ${FW_SOURCE_DIR}/comms/proto_codec.c
+        ${FW_SOURCE_DIR}/comms/packet.c
         ${FW_SOURCE_DIR}/sensors/axis_encoder.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_homing.c
         ${FW_SOURCE_DIR}/gimbal/gimbal_state.c

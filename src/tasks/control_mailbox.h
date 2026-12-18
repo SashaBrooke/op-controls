@@ -10,7 +10,7 @@
 
 /**
  * @brief Fills the control input from the gimbal state. Axes that are not
- *        present stay FREE. Motion params are kept from `in`.
+ *        present stay FREE.
  */
 void control_mailbox_build(const gimbal_state_t *state, control_input_t *in);
 

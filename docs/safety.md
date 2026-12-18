@@ -221,6 +221,59 @@ To go dual-axis, define the `TILT_*` pins (the build stops with an error until
 they are), then delete the flag and its `#if` blocks. The host tests build
 `test_command` and `test_gimbal_homing` both ways.
 
+## Motion and tracking
+
+In `ARMED`, each axis follows its setpoint through the motion planner
+(`controls/motion_module.c`, `controls/motion_profile.c`):
+
+- **Moving targets:** `SetpointCommand.velocity` (deg/s, optional) makes the
+  target move. The firmware moves it on at that velocity from when the control
+  task first sees it, so the gimbal follows smoothly between updates (expected
+  at 30 Hz or more from the tracker). Leaving `velocity` out gives a still
+  target, the same as before.
+- **Stale targets:** with no new setpoint for 250 ms
+  (`TRACKING_TARGET_TIMEOUT_US`), the target stops where it had got to. A lost
+  track or a quiet host never leaves the gimbal chasing it; a lost host link is
+  a fault as before.
+- **Planner:** each step aims for the target's velocity plus the fastest
+  approach that can still stop on it, within `max_vel`, changing velocity by at
+  most `max_accel`. For a still target this is the usual accelerate, cruise,
+  decelerate shape, without overshoot.
+- **Soft limits:** the target is clamped inside them, and velocity is limited
+  so the axis can always stop before them at `max_accel`. A target moving out
+  of range is followed until the axis has to brake, then it stops at the limit.
+  The limit switches stay the last resort.
+- **Feedforward:** the controller adds `Kv * planned velocity` to the PID
+  output, so a moving target is followed without waiting for position error to
+  build up. `Kv` defaults to 0 (no change). It is applied by the controller
+  module after the PID, not inside it. The `PidInfo` stream reports both:
+  `output` (PID only), `feedforward`, `total_output` (what drives the motor)
+  and the planned `setpoint_velocity`.
+- **Latency (not handled yet):** the target is timed from when it reaches the
+  control task, not from when the camera saw it. See the NOTE in
+  `motion_module.c`. For now the host can predict ahead by its own delay.
+
+## Tuning
+
+Everything below is per axis, set at runtime, and kept by `CONFIG_SAVE` (only
+in `FREE`). Each `*Revert` command restores the saved values. `CONFIG_READ`
+returns the saved values.
+
+| Setting | Units | Set with | Default |
+|---|---|---|---|
+| `kp`, `ki`, `kd`, `tau`, output and integrator limits | Raw counts | `PidSetCommand` | 0 gains, output +/-100 |
+| `kv` (velocity feedforward) | Output per raw count/s | `PidSetCommand` | 0 |
+| `max_vel`, `max_accel` (armed moves, tracking) | deg/s, deg/s^2 | `MotionSetCommand` | 350, 1050 |
+| `homing_vel`, `homing_accel` | deg/s, deg/s^2 | `MotionSetCommand` | 45, 90 |
+
+Motion limits must be above zero. New homing speeds apply from the next run,
+never part way through one. The other homing settings (timeout, offsets,
+settle) are compile-time, in `software_configuration.h`.
+
+A config saved before a layout change (such as adding these settings) fails
+its checksum on boot and loads the defaults, so re-enter and save after
+flashing.
+
 ## Reporting
 
 ### Event delivery
@@ -274,6 +327,8 @@ report are not repeated.
 | `MOTOR_WATCHDOG_PERIOD_MS` | 10 | `software_configuration.h` |
 | `CONTROL_STALL_TIMEOUT_US` | 50 ms | `software_configuration.h` |
 | `HOMING_*` | Timeout 30 s, speed 45 deg/s, others as above | `software_configuration.h` |
+| `MOTION_*` | Default armed limits 350 deg/s, 1050 deg/s^2 (tunable, see [Tuning](#tuning)) | `software_configuration.h` |
+| `TRACKING_TARGET_TIMEOUT_US` | 250 ms | `software_configuration.h` |
 | `HARDWARE_WATCHDOG_TIMEOUT_MS` | 100 | `software_configuration.h` |
 | `FLASH_WATCHDOG_TIMEOUT_MS` | 1000 | `software_configuration.h` |
 
@@ -304,8 +359,10 @@ Host tests (`./autobuild.sh --test`):
 | `test_stall_detection` | Both stall detectors and the missed stall rule |
 | `test_health_monitor` | Disarm decision, raised/active masks, repeat rate |
 | `test_link_monitor` | Link warning and fault timing, clearing, and losses that end before being sent |
-| `test_command` | Arming rejected with faults active or while homing, homing start rules, health read |
-| `test_proto_codec` | `FaultReport` encoding |
+| `test_command` | Arming rejected with faults active or while homing, homing start rules, health read, tuning commands, moving setpoints |
+| `test_motion_profile`, `test_motion_module` | Planner: no overshoot, tracking a moving target, stale targets, stopping at soft limits |
+| `test_fault_report` | `FaultReport` encoding |
+| `test_stream` | Telemetry messages: units, unset markers, PID output before and after feedforward |
 
 Not covered by host tests: the health manager task's disarm action, the control
 task, the timer interrupt and the hardware watchdog.

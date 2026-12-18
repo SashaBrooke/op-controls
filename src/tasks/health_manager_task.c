@@ -13,7 +13,7 @@
 #include "gimbal/gimbal.h"
 #include "comms/link_monitor.h"
 #include "comms/packet.h"
-#include "comms/proto_codec.h"
+#include "comms/fault_report.h"
 #include "comms/transport.h"
 #include "health/health_monitor.h"
 #include "software_configuration.h"
@@ -50,7 +50,7 @@ static void send_fault_report(task_context_t *ctx) {
 
     uint32_t now_ms = (uint32_t)pdTICKS_TO_MS(xTaskGetTickCount());
     if (health_monitor_get_report(&report, now_ms) &&
-        proto_encode_fault_report(&report, &tx_wire) &&
+        fault_report_encode(&report, &tx_wire) &&
         xQueueSend(ctx->txQueue, &tx_wire, 0) == pdTRUE) {
         health_monitor_report_sent(now_ms);
     }

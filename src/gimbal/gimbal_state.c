@@ -45,6 +45,12 @@ void setup_gimbal_state(gimbal_state_t *state) {
     state->status_stream         = GIMBAL_DEFAULT_STATUS_STREAM;
 }
 
+void gimbal_axis_set_setpoint(gimbal_axis_state_t *ax, float setpoint_raw, float velocity_raw) {
+    ax->position_setpoint = setpoint_raw;
+    ax->setpoint_velocity = velocity_raw;
+    ax->setpoint_seq++;
+}
+
 bool gimbal_axis_present(opcomms_intcomm_Axis axis) {
 #if !TILT_AXIS_PRESENT
     if (axis == opcomms_intcomm_Axis_TILT) {

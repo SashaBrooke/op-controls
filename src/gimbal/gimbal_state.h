@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "intcomm.pb.h"
 #include "controls/pid.h"
+#include "controls/motion_params.h"
 
 // Gimbal range of motion (ROM)
 #define GIMBAL_DEFAULT_UNSET_ROM  (-1)
@@ -21,6 +22,8 @@
 typedef struct {
     float position;
     float position_setpoint;
+    float setpoint_velocity;  // Target velocity (raw units / sec), 0 = stationary
+    uint32_t setpoint_seq;    // Bumped with each new setpoint (gimbal_axis_set_setpoint)
 
     // TODO: velocity control
     // float velocity;
@@ -40,8 +43,9 @@ typedef struct {
     // Homing progress, as last reported by the control task
     opcomms_intcomm_HomingPhase homing_phase;
 
-    // Active PID parameters
+    // Active PID parameters and motion limits
     pid_params_t pid_params;
+    motion_params_t motion_params;
 } gimbal_axis_state_t;
 
 /**
@@ -87,6 +91,12 @@ void setup_gimbal_state(gimbal_state_t *state);
  *        An axis that is not stays FREE and needs no limits to arm.
  */
 bool gimbal_axis_present(opcomms_intcomm_Axis axis);
+
+/**
+ * @brief Sets a new target. Always use this, so the control task sees it as
+ *        new and moves it on at `velocity` from now.
+ */
+void gimbal_axis_set_setpoint(gimbal_axis_state_t *ax, float setpoint_raw, float velocity_raw);
 
 /** @brief `true` if every present axis has both soft limits set. */
 bool gimbal_state_limits_set(const gimbal_state_t *state);

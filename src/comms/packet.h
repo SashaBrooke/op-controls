@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#define MAX_PB_PAYLOAD_SIZE  128
+#define MAX_PB_PAYLOAD_SIZE  256  // Must fit the largest message (checked in proto_codec.c)
 #define MAX_WIRE_FRAME_SIZE  (MAX_PB_PAYLOAD_SIZE + 8)
 
 // Passed from comm_rx_task -> rxQueue -> comm_process_task

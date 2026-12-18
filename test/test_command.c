@@ -19,9 +19,14 @@ void setUp(void) {
         .outLimMin = -100.0f, .outLimMax = 100.0f,
         .intLimMin = -50.0f, .intLimMax = 50.0f
     };
+    motion_params_t default_motion = {
+        .max_vel = 4096.0f, .max_accel = 8192.0f, .homing_vel = 512.0f, .homing_accel = 1024.0f,
+    };
     for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
         gimbal.config.pid_params[i] = default_params;
         gimbal.state.axes[i].pid_params = default_params;
+        gimbal.config.motion_params[i] = default_motion;
+        gimbal.state.axes[i].motion_params = default_motion;
     }
     gimbal.engine.pan_position_controller = pid_setup(default_params, 4096.0f);
     gimbal.state.axes[opcomms_intcomm_Axis_PAN].position = 0.0f;
@@ -542,6 +547,109 @@ void test_tilt_setpoint_and_pid_commands(void) {
 }
 #endif
 
+static opcomms_intcomm_Ack dispatch(opcomms_intcomm_Command cmd) {
+    opcomms_intcomm_Ack ack;
+    command_dispatch(&cmd, &gimbal, &ack);
+    return ack;
+}
+
+void test_setpoint_with_velocity_is_a_new_target(void) {
+    gimbal_axis_state_t *pan = &gimbal.state.axes[opcomms_intcomm_Axis_PAN];
+    pan->lower_limit = 0.0f;
+    pan->upper_limit = 4000.0f;
+    uint32_t seq = pan->setpoint_seq;
+
+    opcomms_intcomm_Command cmd = opcomms_intcomm_Command_init_zero;
+    cmd.which_cmd = opcomms_intcomm_Command_setpoint_command_tag;
+    cmd.cmd.setpoint_command.axis = opcomms_intcomm_Axis_PAN;
+    cmd.cmd.setpoint_command.setpoint = 90.0f;
+    cmd.cmd.setpoint_command.has_velocity = true;
+    cmd.cmd.setpoint_command.velocity = -45.0f;   // deg/s
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, dispatch(cmd).code);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1024.0f, pan->position_setpoint);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -512.0f, pan->setpoint_velocity);
+    TEST_ASSERT_EQUAL_UINT32(seq + 1, pan->setpoint_seq);
+
+    // Same position again is still a new target (timed afresh); no velocity means still
+    cmd.cmd.setpoint_command.has_velocity = false;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, dispatch(cmd).code);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pan->setpoint_velocity);
+    TEST_ASSERT_EQUAL_UINT32(seq + 2, pan->setpoint_seq);
+
+    cmd.cmd.setpoint_command.has_velocity = true;
+    cmd.cmd.setpoint_command.velocity = INFINITY;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
+    TEST_ASSERT_EQUAL_UINT32(seq + 2, pan->setpoint_seq);
+}
+
+void test_kv_is_set_with_the_pid_params(void) {
+    opcomms_intcomm_Command cmd = opcomms_intcomm_Command_init_zero;
+    cmd.which_cmd = opcomms_intcomm_Command_pid_set_command_tag;
+    cmd.cmd.pid_set_command.axis = opcomms_intcomm_Axis_PAN;
+    cmd.cmd.pid_set_command.has_params = true;
+    cmd.cmd.pid_set_command.params.has_kv = true;
+    cmd.cmd.pid_set_command.params.kv = 0.02f;
+    uint32_t version = gimbal.state.params_version;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, dispatch(cmd).code);
+    TEST_ASSERT_EQUAL_FLOAT(0.02f, gimbal.state.axes[opcomms_intcomm_Axis_PAN].pid_params.Kv);
+    TEST_ASSERT_EQUAL_UINT32(version + 1, gimbal.state.params_version);
+
+    cmd.cmd.pid_set_command.params.kv = -1.0f;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
+}
+
+void test_motion_params_set_save_read_and_revert(void) {
+    motion_params_t *active = &gimbal.state.axes[opcomms_intcomm_Axis_PAN].motion_params;
+
+    opcomms_intcomm_Command cmd = opcomms_intcomm_Command_init_zero;
+    cmd.which_cmd = opcomms_intcomm_Command_motion_set_command_tag;
+    cmd.cmd.motion_set_command.axis = opcomms_intcomm_Axis_PAN;
+    cmd.cmd.motion_set_command.has_params = true;
+    cmd.cmd.motion_set_command.params.has_max_vel = true;
+    cmd.cmd.motion_set_command.params.max_vel = 90.0f;        // deg/s
+    cmd.cmd.motion_set_command.params.has_homing_vel = true;
+    cmd.cmd.motion_set_command.params.homing_vel = 22.5f;
+    gimbal.state.saved_configuration = true;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, dispatch(cmd).code);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1024.0f, active->max_vel);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 256.0f, active->homing_vel);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 8192.0f, active->max_accel);  // Not given: unchanged
+    TEST_ASSERT_FALSE(gimbal.state.saved_configuration);
+
+    // Zero, negative or non-finite limits are refused, and nothing changes
+    cmd.cmd.motion_set_command.params.max_vel = 0.0f;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
+    cmd.cmd.motion_set_command.params.max_vel = NAN;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1024.0f, active->max_vel);
+
+    // Saved, then read back in degrees with Kv
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK,
+                      dispatch_action(opcomms_intcomm_SystemAction_CONFIG_SAVE).code);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1024.0f,
+                             mock_last_saved_config.motion_params[opcomms_intcomm_Axis_PAN].max_vel);
+    opcomms_intcomm_Ack ack = dispatch_action(opcomms_intcomm_SystemAction_CONFIG_READ);
+    const opcomms_intcomm_GimbalConfigData *cfg = &ack.response_data.config_data;
+    TEST_ASSERT_TRUE(cfg->has_pan_motion);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.0f,  cfg->pan_motion.max_vel);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 720.0f, cfg->pan_motion.max_accel);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 22.5f,  cfg->pan_motion.homing_vel);
+    TEST_ASSERT_TRUE(cfg->pan_pid.has_kv);
+#if TILT_AXIS_PRESENT
+    TEST_ASSERT_TRUE(cfg->has_tilt_motion);
+#else
+    TEST_ASSERT_FALSE(cfg->has_tilt_motion);
+#endif
+
+    // Revert to saved
+    active->max_vel = 1.0f;
+    opcomms_intcomm_Command rev = opcomms_intcomm_Command_init_zero;
+    rev.which_cmd = opcomms_intcomm_Command_motion_revert_command_tag;
+    rev.cmd.motion_revert_command.axis = opcomms_intcomm_Axis_PAN;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK, dispatch(rev).code);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1024.0f, active->max_vel);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_arm_and_free_lifecycle);
@@ -561,6 +669,9 @@ int main(void) {
     RUN_TEST(test_status_stream_toggle);
     RUN_TEST(test_gimbal_read_reports_tilt);
     RUN_TEST(test_arm_needs_every_present_axis_homed_and_in_limits);
+    RUN_TEST(test_setpoint_with_velocity_is_a_new_target);
+    RUN_TEST(test_kv_is_set_with_the_pid_params);
+    RUN_TEST(test_motion_params_set_save_read_and_revert);
 #if TILT_AXIS_PRESENT
     RUN_TEST(test_tilt_setpoint_and_pid_commands);
 #endif

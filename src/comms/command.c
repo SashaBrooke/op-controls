@@ -1,4 +1,7 @@
+#include <math.h>
+
 #include "comms/command.h"
+#include "comms/proto_codec.h"
 #include "health/health_monitor.h"
 #include "sensors/axis_encoder.h"
 #include "gimbal/gimbal_configuration.h"
@@ -26,11 +29,6 @@ static void handle_stream_cmd(const opcomms_intcomm_StreamCommand *sc,
     if (sc->has_status_stream)    gimbal->state.status_stream    = sc->status_stream;
 }
 
-/* Raw counts to degrees, passing the unset/continuous markers (negative) through */
-static float angle_to_degrees(opcomms_intcomm_Axis axis, float raw) {
-    return (raw < 0.0f) ? raw : axis_raw_to_degrees(axis, raw);
-}
-
 /* Soft and hardware limits of one axis, in degrees */
 static void fill_axis_limits(opcomms_intcomm_Axis axis, const gimbal_axis_state_t *ax,
                              opcomms_intcomm_AxisLimits *out) {
@@ -39,10 +37,10 @@ static void fill_axis_limits(opcomms_intcomm_Axis axis, const gimbal_axis_state_
 
     out->is_set         = set;
     out->continuous     = (ax->lower_limit == GIMBAL_360_ROM && ax->upper_limit == GIMBAL_360_ROM);
-    out->lower_limit    = set ? angle_to_degrees(axis, ax->lower_limit)    : (float)GIMBAL_DEFAULT_UNSET_ROM;
-    out->upper_limit    = set ? angle_to_degrees(axis, ax->upper_limit)    : (float)GIMBAL_DEFAULT_UNSET_ROM;
-    out->hw_lower_limit = set ? angle_to_degrees(axis, ax->lower_hw_limit) : (float)GIMBAL_DEFAULT_UNSET_ROM;
-    out->hw_upper_limit = set ? angle_to_degrees(axis, ax->upper_hw_limit) : (float)GIMBAL_DEFAULT_UNSET_ROM;
+    out->lower_limit    = set ? axis_angle_to_degrees(axis, ax->lower_limit)    : (float)GIMBAL_DEFAULT_UNSET_ROM;
+    out->upper_limit    = set ? axis_angle_to_degrees(axis, ax->upper_limit)    : (float)GIMBAL_DEFAULT_UNSET_ROM;
+    out->hw_lower_limit = set ? axis_angle_to_degrees(axis, ax->lower_hw_limit) : (float)GIMBAL_DEFAULT_UNSET_ROM;
+    out->hw_upper_limit = set ? axis_angle_to_degrees(axis, ax->upper_hw_limit) : (float)GIMBAL_DEFAULT_UNSET_ROM;
 }
 
 static void fill_pid_params(const pid_params_t *p, opcomms_intcomm_PidParams *out) {
@@ -54,6 +52,15 @@ static void fill_pid_params(const pid_params_t *p, opcomms_intcomm_PidParams *ou
     out->has_out_lim_max = true; out->out_lim_max = p->outLimMax;
     out->has_int_lim_min = true; out->int_lim_min = p->intLimMin;
     out->has_int_lim_max = true; out->int_lim_max = p->intLimMax;
+    out->has_kv          = true; out->kv          = p->Kv;
+}
+
+static void fill_motion_params(opcomms_intcomm_Axis axis, const motion_params_t *m,
+                               opcomms_intcomm_MotionParams *out) {
+    out->has_max_vel      = true; out->max_vel      = axis_raw_to_degrees(axis, m->max_vel);
+    out->has_max_accel    = true; out->max_accel    = axis_raw_to_degrees(axis, m->max_accel);
+    out->has_homing_vel   = true; out->homing_vel   = axis_raw_to_degrees(axis, m->homing_vel);
+    out->has_homing_accel = true; out->homing_accel = axis_raw_to_degrees(axis, m->homing_accel);
 }
 
 /* `true` if every present axis is within its soft limits */
@@ -116,7 +123,7 @@ static void handle_system_action(opcomms_intcomm_SystemAction action,
             for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
                 gimbal_axis_state_t *ax = &gimbal->state.axes[i];
                 if (gimbal_axis_present((opcomms_intcomm_Axis)i)) {
-                    ax->position_setpoint = ax->position;
+                    gimbal_axis_set_setpoint(ax, ax->position, 0.0f);
                 }
             }
             gimbal->state.gimbal_mode = opcomms_intcomm_GimbalMode_ARMED;
@@ -131,7 +138,8 @@ static void handle_system_action(opcomms_intcomm_SystemAction action,
                 return;
             }
             for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
-                gimbal->config.pid_params[i] = gimbal->state.axes[i].pid_params;
+                gimbal->config.pid_params[i]    = gimbal->state.axes[i].pid_params;
+                gimbal->config.motion_params[i] = gimbal->state.axes[i].motion_params;
             }
             save_gimbal_configuration(&gimbal->config);
             gimbal->state.saved_configuration = true;
@@ -142,9 +150,15 @@ static void handle_system_action(opcomms_intcomm_SystemAction action,
             opcomms_intcomm_GimbalConfigData *cfg = &ack->response_data.config_data;
             cfg->has_pan_pid = true;
             fill_pid_params(&gimbal->config.pid_params[opcomms_intcomm_Axis_PAN], &cfg->pan_pid);
+            cfg->has_pan_motion = true;
+            fill_motion_params(opcomms_intcomm_Axis_PAN,
+                               &gimbal->config.motion_params[opcomms_intcomm_Axis_PAN], &cfg->pan_motion);
             if (gimbal_axis_present(opcomms_intcomm_Axis_TILT)) {
                 cfg->has_tilt_pid = true;
                 fill_pid_params(&gimbal->config.pid_params[opcomms_intcomm_Axis_TILT], &cfg->tilt_pid);
+                cfg->has_tilt_motion = true;
+                fill_motion_params(opcomms_intcomm_Axis_TILT,
+                                   &gimbal->config.motion_params[opcomms_intcomm_Axis_TILT], &cfg->tilt_motion);
             }
             break;
         }
@@ -159,15 +173,15 @@ static void handle_system_action(opcomms_intcomm_SystemAction action,
             st->mode = gimbal->state.gimbal_mode;
             st->saved_configuration = gimbal->state.saved_configuration;
 
-            st->pan_setpoint      = angle_to_degrees(opcomms_intcomm_Axis_PAN, pan->position_setpoint);
-            st->pan_current_angle = angle_to_degrees(opcomms_intcomm_Axis_PAN, pan->position);
+            st->pan_setpoint      = axis_angle_to_degrees(opcomms_intcomm_Axis_PAN, pan->position_setpoint);
+            st->pan_current_angle = axis_angle_to_degrees(opcomms_intcomm_Axis_PAN, pan->position);
             st->has_pan_limits    = true;
             fill_axis_limits(opcomms_intcomm_Axis_PAN, pan, &st->pan_limits);
             st->pan_homing_phase  = pan->homing_phase;
 
             if (gimbal_axis_present(opcomms_intcomm_Axis_TILT)) {
-                st->tilt_setpoint      = angle_to_degrees(opcomms_intcomm_Axis_TILT, tilt->position_setpoint);
-                st->tilt_current_angle = angle_to_degrees(opcomms_intcomm_Axis_TILT, tilt->position);
+                st->tilt_setpoint      = axis_angle_to_degrees(opcomms_intcomm_Axis_TILT, tilt->position_setpoint);
+                st->tilt_current_angle = axis_angle_to_degrees(opcomms_intcomm_Axis_TILT, tilt->position);
                 st->has_tilt_limits    = true;
                 fill_axis_limits(opcomms_intcomm_Axis_TILT, tilt, &st->tilt_limits);
                 st->tilt_homing_phase  = tilt->homing_phase;
@@ -196,7 +210,8 @@ static void handle_setpoint_cmd(const opcomms_intcomm_SetpointCommand *sp,
                                 gimbal_t *gimbal,
                                 opcomms_intcomm_Ack *ack) {
     if (!gimbal_axis_present(sp->axis) ||
-        !(sp->setpoint >= MIN_DEGREES && sp->setpoint <= MAX_DEGREES)) {
+        !(sp->setpoint >= MIN_DEGREES && sp->setpoint <= MAX_DEGREES) ||
+        (sp->has_velocity && !isfinite(sp->velocity))) {
         ack->code = opcomms_intcomm_AckCode_INVALID_DATA;
         return;
     }
@@ -219,7 +234,9 @@ static void handle_setpoint_cmd(const opcomms_intcomm_SetpointCommand *sp,
         return;
     }
 
-    ax->position_setpoint = setpoint_raw;
+    // The planner limits how fast this is followed (max_vel), and stops it at the soft limits
+    float velocity_raw = sp->has_velocity ? axis_degrees_to_raw(sp->axis, sp->velocity) : 0.0f;
+    gimbal_axis_set_setpoint(ax, setpoint_raw, velocity_raw);
 }
 
 /* Validate and apply new PID gains/limits to active runtime state */
@@ -235,7 +252,8 @@ static void handle_pid_set_cmd(const opcomms_intcomm_PidSetCommand *pc,
     pid_params_t *active = &gimbal->state.axes[pc->axis].pid_params;
 
     if ((p->has_kp && p->kp < 0.0f) || (p->has_ki && p->ki < 0.0f) ||
-        (p->has_kd && p->kd < 0.0f) || (p->has_tau && p->tau < 0.0f)) {
+        (p->has_kd && p->kd < 0.0f) || (p->has_tau && p->tau < 0.0f) ||
+        (p->has_kv && !(p->kv >= 0.0f))) {
         ack->code = opcomms_intcomm_AckCode_INVALID_DATA;
         return;
     }
@@ -258,6 +276,7 @@ static void handle_pid_set_cmd(const opcomms_intcomm_PidSetCommand *pc,
     if (p->has_out_lim_max) active->outLimMax = p->out_lim_max;
     if (p->has_int_lim_min) active->intLimMin = p->int_lim_min;
     if (p->has_int_lim_max) active->intLimMax = p->int_lim_max;
+    if (p->has_kv)          active->Kv        = p->kv;
 
     // Bump version so control_task applies updated parameters
     gimbal->state.params_version++;
@@ -274,6 +293,45 @@ static void handle_pid_revert_cmd(const opcomms_intcomm_PidRevertCommand *rev,
     }
     gimbal->state.axes[rev->axis].pid_params = gimbal->config.pid_params[rev->axis];
     gimbal->state.params_version++;
+}
+
+/* `true` if absent, or a finite value above zero */
+static bool valid_limit(bool has, float value) {
+    return !has || (isfinite(value) && value > 0.0f);
+}
+
+/* Validate and apply new motion limits (degrees) to the active runtime state */
+static void handle_motion_set_cmd(const opcomms_intcomm_MotionSetCommand *mc,
+                                  gimbal_t *gimbal,
+                                  opcomms_intcomm_Ack *ack) {
+    const opcomms_intcomm_MotionParams *m = &mc->params;
+    if (!gimbal_axis_present(mc->axis) || !mc->has_params ||
+        !valid_limit(m->has_max_vel, m->max_vel) ||
+        !valid_limit(m->has_max_accel, m->max_accel) ||
+        !valid_limit(m->has_homing_vel, m->homing_vel) ||
+        !valid_limit(m->has_homing_accel, m->homing_accel)) {
+        ack->code = opcomms_intcomm_AckCode_INVALID_DATA;
+        return;
+    }
+
+    // Read by the control task every cycle; homing takes its values at the start of a run
+    motion_params_t *active = &gimbal->state.axes[mc->axis].motion_params;
+    if (m->has_max_vel)      active->max_vel      = axis_degrees_to_raw(mc->axis, m->max_vel);
+    if (m->has_max_accel)    active->max_accel    = axis_degrees_to_raw(mc->axis, m->max_accel);
+    if (m->has_homing_vel)   active->homing_vel   = axis_degrees_to_raw(mc->axis, m->homing_vel);
+    if (m->has_homing_accel) active->homing_accel = axis_degrees_to_raw(mc->axis, m->homing_accel);
+    gimbal->state.saved_configuration = false;
+}
+
+/* Revert active motion limits back to the saved flash configuration */
+static void handle_motion_revert_cmd(const opcomms_intcomm_MotionRevertCommand *rev,
+                                     gimbal_t *gimbal,
+                                     opcomms_intcomm_Ack *ack) {
+    if (!gimbal_axis_present(rev->axis)) {
+        ack->code = opcomms_intcomm_AckCode_INVALID_DATA;
+        return;
+    }
+    gimbal->state.axes[rev->axis].motion_params = gimbal->config.motion_params[rev->axis];
 }
 
 /* Dispatch a decoded Protobuf command and populate its Ack response */
@@ -300,8 +358,22 @@ void command_dispatch(const opcomms_intcomm_Command *cmd,
         case opcomms_intcomm_Command_pid_revert_command_tag:
             handle_pid_revert_cmd(&cmd->cmd.pid_revert_command, gimbal, ack_out);
             break;
+        case opcomms_intcomm_Command_motion_set_command_tag:
+            handle_motion_set_cmd(&cmd->cmd.motion_set_command, gimbal, ack_out);
+            break;
+        case opcomms_intcomm_Command_motion_revert_command_tag:
+            handle_motion_revert_cmd(&cmd->cmd.motion_revert_command, gimbal, ack_out);
+            break;
         default:
             ack_out->code = opcomms_intcomm_AckCode_INVALID_DATA;
             break;
     }
+}
+
+/* Encode an Ack into a COBS-framed wire packet ready for txQueue */
+bool command_encode_ack(const opcomms_intcomm_Ack *ack, wire_frame_t *out_wire) {
+    opcomms_intcomm_IntcommPacket pkt = opcomms_intcomm_IntcommPacket_init_zero;
+    pkt.which_payload = opcomms_intcomm_IntcommPacket_ack_tag;
+    pkt.payload.ack   = *ack;
+    return proto_encode_packet(&pkt, out_wire);
 }

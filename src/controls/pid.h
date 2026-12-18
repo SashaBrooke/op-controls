@@ -36,6 +36,8 @@ typedef struct {
 
     float intLimMin;        /**< Minimum integrator limit */
     float intLimMax;        /**< Maximum integrator limit */
+
+    float Kv;               /**< Velocity feedforward gain (see pid_add_feedforward) */
 } pid_params_t;
 
 /**
@@ -116,5 +118,17 @@ float pid_update(volatile pid_controller_t *pid, float setpoint, float measureme
  * to be within a specific range.
  */
 float pid_normalise_output(volatile pid_controller_t *pid, float newMin, float newMax);
+
+/**
+ * @brief Adds velocity feedforward (Kv * velocity) to a PID output and clamps
+ *        the sum to the output limits. Lets the axis follow a moving target
+ *        without waiting for position error to build up.
+ *
+ * @param pid       The controller (gives Kv and the output limits).
+ * @param output    The PID output from pid_update().
+ * @param velocity  Planned velocity of the setpoint (raw units / sec).
+ * @return The combined, clamped output.
+ */
+float pid_add_feedforward(const volatile pid_controller_t *pid, float output, float velocity);
 
 #endif // PID_H

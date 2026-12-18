@@ -399,6 +399,32 @@ void test_starting_on_the_lower_switch_finds_it_there(void) {
     TEST_ASSERT_FLOAT_WITHIN(2.0f, 1000.0f, last.event.result.hw_lower_raw);
 }
 
+void test_tuned_homing_speed_applies_from_the_next_run(void) {
+    start_homing();
+    homing_input_t in = {
+        .mode = mode, .seq = seq, .measured_raw = 2000.0f, .dt_sec = DT_S,
+        .now_us = now_us, .seek_vel = 100.0f, .accel = 100000.0f,
+    };
+    homing_output_t out = {0};
+    for (int i = 0; i < 50; i++) {
+        out = homing_module_step(opcomms_intcomm_Axis_PAN, &in);
+        in.now_us += DT_US;
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -100.0f, out.velocity_raw);
+
+    // Changing it mid-run does nothing until the next run
+    in.seek_vel = 300.0f;
+    out = homing_module_step(opcomms_intcomm_Axis_PAN, &in);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -100.0f, out.velocity_raw);
+
+    in.seq++;
+    for (int i = 0; i < 50; i++) {
+        out = homing_module_step(opcomms_intcomm_Axis_PAN, &in);
+        in.now_us += DT_US;
+    }
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, -300.0f, out.velocity_raw);
+}
+
 void test_axis_without_params_fails_without_driving(void) {
     homing_module_init(opcomms_intcomm_Axis_PAN, NULL);
     start_homing();
@@ -541,6 +567,7 @@ int main(void) {
     RUN_TEST(test_switches_too_close_fail);
     RUN_TEST(test_switch_that_never_releases_fails);
     RUN_TEST(test_lower_switch_but_no_upper_fails);
+    RUN_TEST(test_tuned_homing_speed_applies_from_the_next_run);
     RUN_TEST(test_axis_without_params_fails_without_driving);
     RUN_TEST(test_axes_home_independently);
     RUN_TEST(test_leaving_homing_mid_run_aborts_to_idle);

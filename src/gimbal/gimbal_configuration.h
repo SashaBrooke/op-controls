@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include "intcomm.pb.h"
 #include "controls/pid.h"
+#include "controls/motion_params.h"
 #include "software_configuration.h"
 
 /**
@@ -14,6 +15,9 @@
 typedef struct {
     // Controls gains, per axis (indexed by opcomms_intcomm_Axis)
     pid_params_t pid_params[_opcomms_intcomm_Axis_ARRAYSIZE];
+
+    // Motion planner limits, per axis (raw units)
+    motion_params_t motion_params[_opcomms_intcomm_Axis_ARRAYSIZE];
 } gimbal_configuration_t;
 
 /**
@@ -22,6 +26,9 @@ typedef struct {
  * @param config Pointer to the gimbal configuration structure to initialize.
  */
 void setup_gimbal_configuration(gimbal_configuration_t *config);
+
+/** @brief Default motion limits for an axis, from software_configuration.h (degrees) in its raw units. */
+motion_params_t default_motion_params(opcomms_intcomm_Axis axis);
 
 /**
  * @brief Loads the saved gimbal configuration.

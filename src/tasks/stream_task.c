@@ -8,32 +8,21 @@
 
 #include "tasks/stream_task.h"
 #include "gimbal/gimbal.h"
-#include "sensors/axis_encoder.h"
 #include "controls/control_types.h"
 #include "task_context.h"
 #include "hardware_configuration.h"
 #include "software_configuration.h"
 #include "comms/packet.h"
-#include "comms/proto_codec.h"
+#include "comms/stream.h"
 #include "utils/time_utils.h"
 
 static void send_axis_streams(task_context_t *ctx, opcomms_intcomm_Axis axis,
                               const axis_control_output_t *out,
                               bool axis_en, bool pid_en, wire_frame_t *tx_wire) {
-    float pos_deg = axis_raw_to_degrees(axis, out->measured_raw);
-    float setpoint_deg = (out->setpoint_raw < 0.0f)
-        ? out->setpoint_raw  // Unset marker, passed through
-        : axis_raw_to_degrees(axis, out->setpoint_raw);
-
-    if (axis_en &&
-        proto_encode_axis_stream(axis, pos_deg, out->motor_dir, out->motor_pwm, tx_wire)) {
+    if (axis_en && stream_encode_axis_info(axis, out, tx_wire)) {
         xQueueSend(ctx->txQueue, tx_wire, 0);
     }
-
-    if (pid_en &&
-        proto_encode_pid_stream(axis, setpoint_deg, pos_deg,
-                                out->p_term, out->i_term, out->d_term, out->pid_output,
-                                tx_wire)) {
+    if (pid_en && stream_encode_pid_info(axis, out, tx_wire)) {
         xQueueSend(ctx->txQueue, tx_wire, 0);
     }
 }
@@ -63,8 +52,10 @@ void stream_task(void *pvParameters) {
         };
         bool status_en       = gimbal->state.status_stream;
         opcomms_intcomm_GimbalMode mode         = gimbal->state.gimbal_mode;
-        opcomms_intcomm_HomingPhase pan_phase  = gimbal->state.axes[opcomms_intcomm_Axis_PAN].homing_phase;
-        opcomms_intcomm_HomingPhase tilt_phase = gimbal->state.axes[opcomms_intcomm_Axis_TILT].homing_phase;
+        opcomms_intcomm_HomingPhase phases[_opcomms_intcomm_Axis_ARRAYSIZE];
+        for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
+            phases[i] = gimbal->state.axes[i].homing_phase;
+        }
         xSemaphoreGive(ctx->gimbalMutex);
 
         if (streaming && stream_rate > 0) {
@@ -83,7 +74,7 @@ void stream_task(void *pvParameters) {
 
             // Mode and homing phases (also sent on every change by the state sync task)
             if (status_en) {
-                if (proto_encode_gimbal_status(mode, pan_phase, tilt_phase, &tx_wire)) {
+                if (stream_encode_gimbal_status(mode, phases, &tx_wire)) {
                     xQueueSend(ctx->txQueue, &tx_wire, 0);
                 }
             }

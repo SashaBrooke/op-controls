@@ -151,6 +151,8 @@ void control_task(void *pvParameters) {
                 .measured_raw = sens.raw_angle,
                 .dt_sec       = dt,
                 .now_us       = now_us,
+                .seek_vel     = axis_cmd->motion_params.homing_vel,
+                .accel        = axis_cmd->motion_params.homing_accel,
             };
             homing_output_t homing = homing_module_step(axis, &homing_in);
             if (homing.event_pending &&
@@ -163,17 +165,19 @@ void control_task(void *pvParameters) {
             }
 
             motion_plan_t plan = motion_module_step(
-                axis, axis_cmd, fault_active, sens.raw_angle, dt
+                axis, axis_cmd, fault_active, sens.raw_angle, dt, now_us
             );
             if (axis_cmd->mode == opcomms_intcomm_GimbalMode_HOMING) {
                 plan.target_raw    = homing.target_raw;
+                plan.velocity_raw  = homing.velocity_raw;
                 plan.drive_enabled = homing.drive_enabled && !fault_active;
                 any_homing = true;
                 all_homing_ready = all_homing_ready && homing.ready;
             }
 
             controller_actuation_t act = controller_module_step(
-                axis, gimbal, axis_cmd, sens.raw_angle, plan.target_raw, plan.drive_enabled, dt
+                axis, gimbal, axis_cmd, sens.raw_angle, plan.target_raw, plan.velocity_raw,
+                plan.drive_enabled, dt
             );
 
             ctrl_out.axes[i] = (axis_control_output_t){
@@ -185,6 +189,9 @@ void control_task(void *pvParameters) {
                 .i_term       = act.i_term,
                 .d_term       = act.d_term,
                 .pid_output   = act.pid_output,
+                .feedforward  = act.feedforward,
+                .total_output = act.total_output,
+                .setpoint_vel_raw = plan.velocity_raw,
             };
         }
 

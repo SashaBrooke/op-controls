@@ -92,6 +92,13 @@ def split_axis(text: str):
         return axis, parts[1:]
     return pb.PAN, parts
 
+def pid_text(p) -> str:
+    return f"Kp={p.kp:.3f} Ki={p.ki:.3f} Kd={p.kd:.3f} Kv={p.kv:.4f}"
+
+def motion_text(m) -> str:
+    return (f"vel={m.max_vel:.1f} acc={m.max_accel:.1f} "
+            f"homing vel={m.homing_vel:.1f} acc={m.homing_accel:.1f}")
+
 def bit_names(enum, mask: int) -> str:
     names = [name for name, bit in enum.items() if mask >> bit & 1]
     return ",".join(names) or "none"
@@ -163,8 +170,10 @@ class CommsTUI:
             resp_type = ack.WhichOneof("response_data")
             extra = ""
             if resp_type == "config_data":
-                p = ack.config_data.pan_pid
-                extra = f" | Config Kp={p.kp:.3f} Ki={p.ki:.3f} Kd={p.kd:.3f}"
+                c = ack.config_data
+                extra = (f" | Pan {pid_text(c.pan_pid)} {motion_text(c.pan_motion)}"
+                         + (f" | Tilt {pid_text(c.tilt_pid)} {motion_text(c.tilt_motion)}"
+                            if c.HasField("tilt_pid") else ""))
             elif resp_type == "state_data":
                 s = ack.state_data
                 mode_name = pb.GimbalMode.Name(s.mode)
@@ -216,8 +225,9 @@ class CommsTUI:
                     p = st.pid_info
                     self.stream_counts["pid"] += 1
                     self.latest_pid = (
-                        f"Setpt={p.setpoint:6.1f} Meas={p.measured:6.1f} | "
-                        f"P={p.p_term:6.2f} I={p.i_term:6.2f} D={p.d_term:6.2f} | Out={p.output:6.2f}"
+                        f"Setpt={p.setpoint:6.1f} ({p.setpoint_velocity:+6.1f}/s) Meas={p.measured:6.1f} | "
+                        f"P={p.p_term:6.2f} I={p.i_term:6.2f} D={p.d_term:6.2f} | "
+                        f"PID={p.output:6.2f} FF={p.feedforward:6.2f} Total={p.total_output:6.2f}"
                     )
 
     def prompt_input(self, stdscr, prompt: str) -> str:
@@ -262,16 +272,34 @@ class CommsTUI:
                 self.send_command(pb.Command(system_action=pb.HEALTH_READ))
             elif ch in (ord("h"), ord("H")):
                 self.send_command(pb.Command(system_action=pb.GIMBAL_HOME))
-            elif ch == ord("6"):
-                val = self.prompt_input(stdscr, "Setpoint [pan|tilt] deg (e.g. '90' or 'tilt 45'): ")
+            elif ch in (ord("m"), ord("M")):
+                val = self.prompt_input(
+                    stdscr, "Motion [pan|tilt] name=value ... (max_vel max_accel homing_vel homing_accel): ")
                 if val:
                     try:
                         axis, rest = split_axis(val)
-                        cmd = pb.Command(
-                            setpoint_command=pb.SetpointCommand(
-                                axis=axis, setpoint=float(rest[0])
-                            )
-                        )
+                        params = pb.MotionParams()
+                        for item in rest:
+                            name, value = item.split("=")
+                            setattr(params, name, float(value))
+                        self.send_command(pb.Command(
+                            motion_set_command=pb.MotionSetCommand(axis=axis, params=params)))
+                    except (ValueError, AttributeError):
+                        self.log("Use e.g. 'max_vel=90 homing_vel=30' (deg/s, deg/s^2)")
+            elif ch in (ord("r"), ord("R")):
+                val = self.prompt_input(stdscr, "Revert motion [pan|tilt] (blank = pan): ")
+                axis, _ = split_axis(val)
+                self.send_command(pb.Command(
+                    motion_revert_command=pb.MotionRevertCommand(axis=axis)))
+            elif ch == ord("6"):
+                val = self.prompt_input(stdscr, "Setpoint [pan|tilt] deg [deg/s] (e.g. '90' or 'tilt 45 10'): ")
+                if val:
+                    try:
+                        axis, rest = split_axis(val)
+                        sp = pb.SetpointCommand(axis=axis, setpoint=float(rest[0]))
+                        if len(rest) > 1:
+                            sp.velocity = float(rest[1])
+                        cmd = pb.Command(setpoint_command=sp)
                         self.send_command(cmd)
                     except (ValueError, IndexError):
                         self.log("Invalid setpoint")
@@ -294,18 +322,20 @@ class CommsTUI:
                     except ValueError:
                         self.log("Invalid stream rate integer")
             elif ch == ord("8"):
-                val = self.prompt_input(stdscr, "Set PID [pan|tilt] 'Kp Ki Kd' (e.g. '2.5 0.1 0.05'): ")
+                val = self.prompt_input(stdscr, "Set PID [pan|tilt] 'Kp Ki Kd [Kv]' (e.g. '2.5 0.1 0.05'): ")
                 if val:
                     try:
                         axis, rest = split_axis(val)
-                        kp, ki, kd = map(float, rest)
-                        cmd = pb.Command(pid_set_command=pb.PidSetCommand(
-                            axis=axis,
-                            params=pb.PidParams(kp=kp, ki=ki, kd=kd)
-                        ))
+                        gains = list(map(float, rest))
+                        if len(gains) not in (3, 4):
+                            raise ValueError
+                        params = pb.PidParams(kp=gains[0], ki=gains[1], kd=gains[2])
+                        if len(gains) == 4:
+                            params.kv = gains[3]
+                        cmd = pb.Command(pid_set_command=pb.PidSetCommand(axis=axis, params=params))
                         self.send_command(cmd)
                     except ValueError:
-                        self.log("Enter 3 numbers separated by spaces")
+                        self.log("Enter 3 or 4 numbers separated by spaces")
             elif ch == ord("9"):
                 val = self.prompt_input(stdscr, "Revert PID [pan|tilt] (blank = pan): ")
                 axis, _ = split_axis(val)
@@ -322,7 +352,7 @@ class CommsTUI:
         menu = (
             "[1] Arm  [2] Free  [3] Read State  [4] Read Config  [5] Save Config\n"
             "[6] Setpoint  [7] Stream On/Off + Hz  [8] Set PID  [9] Revert PID  [0] Read Health\n"
-            "[H] Home  [Q] Quit"
+            "[H] Home  [M] Set Motion  [R] Revert Motion  [Q] Quit"
         )
         stdscr.addstr(2, 0, menu)
 

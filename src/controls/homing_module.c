@@ -10,7 +10,8 @@
  * started, counting whole turns, so they never jump at the encoder's zero.
  */
 typedef struct {
-    homing_params_t  params;  /**< full_turn is 0 until initialised: never runs */
+    homing_params_t  defaults; /**< As initialised; full_turn is 0 until then: never runs */
+    homing_params_t  params;   /**< This run: defaults with tuned speeds applied */
     opcomms_intcomm_HomingPhase phase;
     uint32_t         seq;
     uint64_t         start_us;
@@ -60,13 +61,22 @@ static uint32_t axis_warning_bit(opcomms_intcomm_Axis axis) {
 }
 
 static void start_run(homing_axis_state_t *st, const homing_input_t *in) {
-    homing_params_t params = st->params;
+    homing_params_t params = st->defaults;
     opcomms_intcomm_HomingPhase sent_phase = st->sent_phase;
     uint32_t sent_seq = st->sent_seq;
     uint32_t sent_warning_mask = st->sent_warning_mask;
     uint32_t unsent_raised = st->unsent_raised;
 
+    // Tuned speeds apply from the next run, never part way through one
+    if (in->seek_vel > 0.0f) {
+        params.seek_vel = in->seek_vel;
+    }
+    if (in->accel > 0.0f) {
+        params.accel = in->accel;
+    }
+
     *st = (homing_axis_state_t){
+        .defaults = st->defaults,
         .params   = params,
         .phase    = opcomms_intcomm_HomingPhase_SEEK_LOWER,
         .seq      = in->seq,
@@ -313,6 +323,7 @@ void homing_module_init(opcomms_intcomm_Axis axis, const homing_params_t *params
         .sent_phase = opcomms_intcomm_HomingPhase_IDLE,
     };
     if (params != NULL && params->full_turn > 0.0f) {
+        s_homing_state[axis].defaults = *params;
         s_homing_state[axis].params = *params;
     }
 }
@@ -403,6 +414,7 @@ homing_output_t homing_module_step(opcomms_intcomm_Axis axis, const homing_input
         } else if (run_phase(st, in, &target_u)) {
             out.drive_enabled = true;
             out.target_raw = wrap_rotary(target_u, st->params.full_turn);
+            out.velocity_raw = st->profile.vel;
         }
     } else if (st->phase == opcomms_intcomm_HomingPhase_DONE && !in->fault_active) {
         // Keep holding the final position until the gimbal goes FREE

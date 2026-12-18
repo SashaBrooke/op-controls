@@ -12,10 +12,12 @@ void control_mailbox_build(const gimbal_state_t *state, control_input_t *in) {
             .mode            = gimbal_axis_present((opcomms_intcomm_Axis)i)
                                    ? state->gimbal_mode : opcomms_intcomm_GimbalMode_FREE,
             .setpoint_raw    = ax->position_setpoint,
+            .setpoint_vel_raw = ax->setpoint_velocity,
+            .setpoint_seq    = ax->setpoint_seq,
             .lower_limit_raw = ax->lower_limit,
             .upper_limit_raw = ax->upper_limit,
             .pid_params      = ax->pid_params,
-            .motion_params   = axis_in->motion_params,
+            .motion_params   = ax->motion_params,
             .params_version  = state->params_version,
             .homing_seq      = state->homing_seq,
         };

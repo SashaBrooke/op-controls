@@ -20,3 +20,7 @@ float axis_raw_to_degrees(opcomms_intcomm_Axis axis, float raw) {
 float axis_degrees_to_raw(opcomms_intcomm_Axis axis, float degrees) {
     return degrees * (axis_counts_per_turn(axis) / MAX_DEGREES);
 }
+
+float axis_angle_to_degrees(opcomms_intcomm_Axis axis, float raw) {
+    return (raw < 0.0f) ? raw : axis_raw_to_degrees(axis, raw);
+}

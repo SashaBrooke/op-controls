@@ -14,7 +14,9 @@ typedef struct {
     float    p_term;
     float    i_term;
     float    d_term;
-    float    pid_output;
+    float    pid_output;    /**< PID only, before feedforward */
+    float    feedforward;   /**< Kv * planned velocity */
+    float    total_output;  /**< pid_output + feedforward, clamped: drives the motor */
 } controller_actuation_t;
 
 void controller_module_init(gimbal_t *gimbal);
@@ -25,6 +27,7 @@ controller_actuation_t controller_module_step(
     const axis_control_input_t *cmd,
     float measured_raw,
     float target_raw,
+    float velocity_raw,
     bool drive_enabled,
     float dt_sec
 );

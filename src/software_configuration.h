@@ -22,7 +22,8 @@
 #define HARDWARE_WATCHDOG_TIMEOUT_MS  100     // Chip resets beyond this
 #define FLASH_WATCHDOG_TIMEOUT_MS     1000    // While saving: must exceed a sector erase and write
 
-// Homing (degrees, seconds). Speeds and settle values need bench tuning
+// Homing (degrees, seconds). Speeds and settle values need bench tuning.
+// Speed and acceleration are defaults: tunable per axis with MotionSetCommand
 #define HOMING_TIMEOUT_US              30000000 // HOMING_FAILED warning beyond this
 #define HOMING_SEEK_SPEED_DEG_S        45.0f    // Seeking and clearing switches, and to the middle
 #define HOMING_ACCEL_DEG_S2            90.0f
@@ -35,5 +36,12 @@
 #define HOMING_SETTLE_TIME_US          250000   // Still for this long at the end before finishing
 #define HOMING_STOP_HOLD_US            200000   // Drive off this long after a switch trips
 #define HOMING_RELEASE_DEBOUNCE_US     20000    // Switch released for this long counts as clear
+
+// Armed motion defaults (degrees, seconds). Tunable per axis with MotionSetCommand
+#define MOTION_MAX_SPEED_DEG_S         350.0f
+#define MOTION_MAX_ACCEL_DEG_S2        1050.0f
+
+// Target tracking
+#define TRACKING_TARGET_TIMEOUT_US     250000   // A target with no update for this long stops moving
 
 #endif // SOFTWARE_CONFIGURATION_H

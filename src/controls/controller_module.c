@@ -47,6 +47,7 @@ controller_actuation_t controller_module_step(
     const axis_control_input_t *cmd,
     float measured_raw,
     float target_raw,
+    float velocity_raw,
     bool drive_enabled,
     float dt_sec
 ) {
@@ -85,11 +86,12 @@ controller_actuation_t controller_module_step(
         cmd->upper_limit_raw,
         dt_sec
     );
+    float total = pid_add_feedforward(&st->pid, pid_out, velocity_raw);
 
-    opcomms_intcomm_MotorDirection dir = (pid_out > 0.0f)
+    opcomms_intcomm_MotorDirection dir = (total > 0.0f)
         ? opcomms_intcomm_MotorDirection_CW
         : opcomms_intcomm_MotorDirection_CCW;
-    uint16_t pwm = (uint16_t)fabsf(pid_out);
+    uint16_t pwm = (uint16_t)fabsf(total);
     write_motor_outputs(axis, dir, pwm);
 
     out.motor_dir = dir;
@@ -98,5 +100,7 @@ controller_actuation_t controller_module_step(
     out.i_term = st->pid.integrator;
     out.d_term = st->pid.differentiator;
     out.pid_output = st->pid.output;
+    out.feedforward = st->pid.params.Kv * velocity_raw;
+    out.total_output = total;
     return out;
 }
