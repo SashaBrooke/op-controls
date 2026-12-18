@@ -12,7 +12,7 @@ set -e  # Exit on any error
 #
 # Arguments:
 #   --firmware   Build the firmware target (default if no argument given)
-#   --test       Build the testing target
+#   --test       Build the testing target and run tests
 #
 # Notes:
 #   - Only one argument is allowed. Providing multiple arguments will fail.
@@ -86,3 +86,11 @@ rm -f "$BUILD_DIR/.build_type_"*  # Remove any old markers
 touch "$MARKER_FILE"
 
 echo "Build completed successfully!"
+
+# --- Run the host tests (test builds only) ---
+# After the marker, so a failing test does not force a clean rebuild next time.
+# With `set -e`, a failing test makes this script exit non-zero.
+if [ "$TARGET_GROUP" = "TESTING" ]; then
+    echo "Running tests..."
+    ctest --test-dir "$BUILD_DIR" -V --output-on-failure
+fi
