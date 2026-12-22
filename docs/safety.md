@@ -62,7 +62,7 @@ Defined in `lib/op-comms/intcomm.proto`. Each value is a **bit position** in a
 
 | `FaultBit` | Raised when | Raised by | Gimbal modes | Clears when |
 |---|---|---|---|---|
-| `PAN_LOWER_LIMIT`, `PAN_UPPER_LIMIT` | A limit switch is pressed (see [Homing](#homing) for which switches count while homing). Both at once, or any switch when a homing run starts, always | Limit module | Armed, homing | Gimbal is `FREE` |
+| `PAN_LOWER_LIMIT`, `PAN_UPPER_LIMIT` | A limit switch is pressed (see [Homing](#homing) for which switches count while homing; a run starting on the upper switch faults). Both at once, always | Limit module | Armed, homing | Gimbal is `FREE` |
 | `TILT_LOWER_LIMIT`, `TILT_UPPER_LIMIT` | As above (no tilt switches yet) | Limit module | Armed, homing | Gimbal is `FREE` |
 | `PAN_ENCODER_FAIL` | An encoder read fails | Sensor module | Any | A read succeeds |
 | `TILT_ENCODER_FAIL` | As above (only with `TILT_AXIS_PRESENT`) | Sensor module | Any | A read succeeds |
