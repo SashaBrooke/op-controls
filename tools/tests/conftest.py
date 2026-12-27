@@ -13,6 +13,7 @@ def usb(monkeypatch):
     monkeypatch.setattr(comms_tui.serial, "Serial", fake.open)
     monkeypatch.setattr(comms_tui.list_ports, "comports", fake.comports)
     monkeypatch.setattr(comms_tui, "SEARCH_PERIOD_S", 0.02)
+    monkeypatch.setattr(comms_tui, "NEW_PORT_SETTLE_S", 0.0)  # Tests that need it set their own
     return fake
 
 

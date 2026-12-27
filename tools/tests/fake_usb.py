@@ -112,6 +112,9 @@ class FakeUsb:
         self.busy = set()            # Ports another program holds open
         self.fail_configure = set()  # Ports that open but can't be configured
         self.opened = []             # Every FakeSerial handed out
+        self.open_calls = []         # (port, time) for every open attempt
+        self.hang_open = set()       # Ports whose open never returns (until release_open)
+        self.release_open = threading.Event()
 
     def plug(self, port, serial_number, vid=GIMBAL_VID, pid=GIMBAL_PID):
         board = FakeBoard(port, serial_number, vid, pid)
@@ -129,6 +132,9 @@ class FakeUsb:
                 for b in self.boards.values()]
 
     def open(self, port, baud=115200, timeout=None, write_timeout=None):
+        self.open_calls.append((port, time.monotonic()))
+        if port in self.hang_open:  # The OS not answering for a while (seen on Windows)
+            self.release_open.wait()  # Then carries on as normal
         if port in self.busy:  # As Windows reports it
             raise serial.SerialException(
                 f"could not open port '{port}': PermissionError(13, 'Access is denied.', None, 5)")

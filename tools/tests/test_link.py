@@ -327,6 +327,89 @@ def test_quit_gives_up_on_a_driver_that_never_returns(usb, start_tui):
     assert wait_for(lambda: not tui.worker.is_alive())
 
 
+# --- A slow or stuck OS ---
+
+def test_a_port_that_has_just_appeared_is_left_to_settle(usb, start_tui, monkeypatch):
+    monkeypatch.setattr(comms_tui, "NEW_PORT_SETTLE_S", 0.4)
+    tui = start_tui()
+    plugged_at = time.monotonic()
+    usb.plug("COM5", "AAAA1111")
+    assert wait_for(listed(tui, 1))  # Listed straight away
+    choose(tui, "AAAA1111")
+
+    assert wait_for(connected_to(tui, "AAAA1111"))
+    first_open = usb.open_calls[0][1]
+    assert first_open - plugged_at >= 0.4  # But not opened until it had settled
+
+
+def test_a_stuck_open_is_shown_and_named_on_quit(usb, start_tui):
+    usb.plug("COM5", "AAAA1111")
+    usb.hang_open.add("COM5")
+    tui = start_tui()
+    assert wait_for(listed(tui, 1))
+    choose(tui, "AAAA1111")
+
+    assert wait_for(lambda: tui.stuck_on().startswith("opening COM5"), timeout=3)
+    assert not tui.stop(timeout=0.3)
+    assert tui.stuck_on().startswith("opening COM5")
+
+    usb.release_open.set()  # Clean up
+    assert wait_for(lambda: not tui.worker.is_alive())
+
+
+def test_disconnect_goes_back_to_the_list_while_the_os_is_stuck_opening(usb, start_tui):
+    usb.plug("COM5", "AAAA1111")
+    usb.hang_open.add("COM5")
+    tui = start_tui()
+    assert wait_for(listed(tui, 1))
+    choose(tui, "AAAA1111")
+    assert wait_for(lambda: tui.stuck_on().startswith("opening COM5"), timeout=3)
+
+    tui.disconnect_and_pick()
+    assert tui.state == comms_tui.PICKING  # At once, not when the OS answers
+
+    # The OS finally opens it: too late, so it's closed and nothing connects
+    usb.release_open.set()
+    assert wait_for(lambda: usb.opened and usb.opened[-1].closed)
+    time.sleep(0.2)
+    assert tui.state == comms_tui.PICKING
+    assert any("opened after you had moved on" in line for line in logs(tui))
+
+
+def test_a_new_pick_while_the_os_is_stuck_wins_over_the_old_one(usb, start_tui):
+    usb.plug("COM5", "AAAA1111")
+    usb.plug("COM7", "BBBB2222")
+    usb.hang_open.add("COM5")
+    tui = start_tui()
+    assert wait_for(listed(tui, 2))
+    choose(tui, "AAAA1111")
+    assert wait_for(lambda: tui.stuck_on().startswith("opening COM5"), timeout=3)
+
+    tui.disconnect_and_pick()
+    choose(tui, "BBBB2222")  # From the list, while COM5's open is still stuck
+    usb.hang_open.clear()
+    usb.release_open.set()
+
+    assert wait_for(connected_to(tui, "BBBB2222"))
+    com5 = [ser for ser in usb.opened if ser.board.port == "COM5"]
+    assert com5 and all(ser.closed for ser in com5)
+
+
+def test_a_slow_call_is_logged_once_it_returns(usb, start_tui, monkeypatch):
+    monkeypatch.setattr(comms_tui, "SLOW_CALL_S", 0.05)
+    usb.plug("COM5", "AAAA1111")
+    usb.hang_open.add("COM5")
+    tui = start_tui()
+    assert wait_for(listed(tui, 1))
+    choose(tui, "AAAA1111")
+    time.sleep(0.3)
+    usb.hang_open.clear()
+    usb.release_open.set()
+
+    assert wait_for(lambda: any("The OS took" in line and "opening COM5" in line for line in logs(tui)))
+    assert wait_for(connected_to(tui, "AAAA1111"))
+
+
 def test_repeated_messages_collapse_into_one_line():
     tui = comms_tui.CommsTUI()
     for _ in range(20):

@@ -150,6 +150,8 @@ SEARCH_PERIOD_S = 0.5
 OPEN_ERROR_GRACE_S = 2.0  # A port that won't open for this long is reported
 STOP_TIMEOUT_S = 2.0      # Quit waits this long for the port to close
 WRITE_TIMEOUT_S = 0.5     # A send that can't finish in this time counts as a lost link
+NEW_PORT_SETTLE_S = 1.0   # A port that has just appeared is left alone this long before opening
+SLOW_CALL_S = 1.0         # An OS call taking longer than this is shown on the status line
 
 
 def describe_open_error(e: Exception) -> str:
@@ -188,6 +190,8 @@ class CommsTUI:
         self.candidates = []               # Shown by the picker
         self.search_started = time.monotonic()
         self.open_failing_since = None     # Start of the current run of failed opens
+        self.first_seen = {}               # When each listed port appeared
+        self.busy = None                   # (what, since): an OS call the worker is inside
         self.link_lock = threading.Lock()  # Guards ser, state, board and pending_drop
 
         # Only the worker thread opens, reads and closes the port. Closing it
@@ -196,6 +200,10 @@ class CommsTUI:
         self.worker = None
         self.wake = threading.Event()
         self.pending_drop = None
+
+        # Bumped by every pick and every [D], so an open the OS only finishes
+        # afterwards is recognised as stale and closed, not connected to
+        self.session = 0
 
         self.running = True
         self.lock = threading.Lock()       # Guards the log and telemetry
@@ -226,9 +234,12 @@ class CommsTUI:
     # --- Connection ---
 
     def _connect(self, board: Board) -> bool:
+        with self.link_lock:
+            session = self.session
         ser = None
         try:
-            ser = serial.Serial(board.port, self.baud, timeout=0.05, write_timeout=WRITE_TIMEOUT_S)
+            ser = self._os_call(f"opening {board.port}", serial.Serial, board.port, self.baud,
+                                timeout=0.05, write_timeout=WRITE_TIMEOUT_S)
             ser.dtr = True  # The firmware only counts the link as up with DTR set
             ser.rts = True
             # The firmware drops frames while the port is closed, so data starts
@@ -247,7 +258,16 @@ class CommsTUI:
         self.open_failing_since = None
 
         with self.link_lock:
-            self.ser = ser
+            stale = self.session != session
+            if not stale:
+                self.ser = ser
+        if stale:
+            # [D] or another pick happened while the OS was opening it
+            self._os_call(f"closing {board.port}", ser.close)
+            self.log(f"{board.port} opened after you had moved on: closed it")
+            return False
+
+        with self.link_lock:
             self.board = board
             self.target = Target.for_board(board)  # Lock the session to this board
             self.state = CONNECTED
@@ -282,14 +302,15 @@ class CommsTUI:
             ser, board = self.ser, self.board
             if failed is not None and ser is not failed:
                 return
-            if ser is None and self.state == next_state:
+            if ser is None and (next_state is None or self.state == next_state):
                 return
             self.ser = None
-            self.state = next_state
-            self.search_started = time.monotonic()
+            if next_state is not None:  # None: close only, the UI has already moved on
+                self.state = next_state
+                self.search_started = time.monotonic()
         if ser is not None:
             try:
-                ser.close()  # Release it, so Linux reuses the same ttyACM name
+                self._os_call(f"closing {board.port}", ser.close)  # So Linux reuses the same ttyACM name
             except (serial.SerialException, OSError):
                 pass
             with self.lock:
@@ -299,8 +320,8 @@ class CommsTUI:
     def _request_drop(self, reason: str, next_state: str = SEARCHING, failed=None):
         """For other threads: the worker closes the port at its next step (within 50 ms)."""
         with self.link_lock:
-            # [D] (back to the connection view) wins over a plain disconnect
-            if self.pending_drop is None or next_state == PICKING:
+            # [D] (close only: the view has already changed) wins over a plain disconnect
+            if self.pending_drop is None or next_state is None:
                 self.pending_drop = (reason, next_state, failed)
         self.wake.set()
 
@@ -326,8 +347,13 @@ class CommsTUI:
         with self.link_lock:
             was_reconnecting = self.state == SEARCHING and self.ser is None
             given_up = self.target.describe()
+            # The view changes now, even if the worker is stuck in an OS call;
+            # it closes the port as soon as it's free
             self.target = Target()
-        self._request_drop("disconnected by user", next_state=PICKING)
+            self.session += 1
+            self.state = PICKING
+            self.search_started = time.monotonic()
+        self._request_drop("disconnected by user", next_state=None)
         if was_reconnecting:
             self.log(f"Stopped reconnecting to {given_up}")
 
@@ -337,13 +363,49 @@ class CommsTUI:
                 return
             board = self.candidates[index]
             self.target = Target.for_board(board)
+            self.session += 1
             self.state = SEARCHING
             self.search_started = time.monotonic()
         self.wake.set()  # Connect now, not at the next search
 
+    def _os_call(self, what: str, fn, *args, **kwargs):
+        """
+        Runs a call into the OS that can block (listing, opening, closing ports),
+        noting what it is so the status line can show it if it takes a while.
+        """
+        started = time.monotonic()
+        with self.link_lock:
+            self.busy = (what, started)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            with self.link_lock:
+                self.busy = None
+            took = time.monotonic() - started
+            if took >= 2 * SLOW_CALL_S:
+                self.log(f"The OS took {took:.0f} s {what}")
+
+    def stuck_on(self) -> str:
+        """What the worker is waiting on, if it has been a while ('' if nothing)."""
+        with self.link_lock:
+            busy = self.busy
+        if busy is None:
+            return ""
+        what, since = busy
+        waited = time.monotonic() - since
+        return f"{what} ({waited:.0f} s)" if waited >= SLOW_CALL_S else ""
+
+    def _settled(self, boards):
+        """Boards listed for at least NEW_PORT_SETTLE_S: just after a plug-in
+        the OS may still be setting the port up, and opening it then can block."""
+        now = time.monotonic()
+        keys = {(b.port, b.serial) for b in boards}
+        self.first_seen = {k: self.first_seen.get(k, now) for k in keys}
+        return [b for b in boards if now - self.first_seen[(b.port, b.serial)] >= NEW_PORT_SETTLE_S]
+
     def _search(self):
         try:
-            ports = list_ports.comports()
+            ports = self._os_call("listing ports", list_ports.comports)
         except OSError:
             return
         with self.link_lock:
@@ -360,7 +422,9 @@ class CommsTUI:
         if action != CONNECT:
             self.open_failing_since = None  # Not listed any more: start counting afresh
         if action == CONNECT:
-            self._connect(boards[0])
+            settled = self._settled(boards)
+            if settled:
+                self._connect(settled[0])  # Otherwise try at a later search
         elif action == PICK:
             with self.link_lock:
                 self.candidates = boards
@@ -633,6 +697,9 @@ class CommsTUI:
             link = f"CONNECTED  {board.label()}"
         elif state == SEARCHING:
             link = f"SEARCHING for {target.describe()}... {waited} s"
+        stuck = self.stuck_on()
+        if stuck:
+            link += f"  |  waiting on the OS: {stuck}"
         else:
             link = "CONNECTION: CHOOSE A BOARD"
         stdscr.addstr(1, 0, link[:w-1], curses.A_REVERSE)
@@ -724,5 +791,8 @@ if __name__ == "__main__":
         if not tui.stop():
             # A serial driver call that never returns (seen on Windows after an
             # unplug): don't hang, the OS releases the port when the process ends
-            print("The serial port didn't close in time; exiting anyway.", flush=True)
+            stuck = tui.stuck_on() or "a serial port call"
+            print(f"Still waiting on the OS ({stuck}); exiting anyway.\n"
+                  "Windows can take a while longer to release the port before the process ends.",
+                  flush=True)
             os._exit(0)
