@@ -147,7 +147,7 @@ PICKING = "PICKING"
 CONNECTED = "CONNECTED"
 
 SEARCH_PERIOD_S = 0.5
-OPEN_ERROR_GRACE_S = 2.0  # A port that won't open for this long is reported
+OPEN_ERROR_GRACE_S = 5.0  # A port that won't open for this long is reported (Windows can take a few seconds after a replug)
 STOP_TIMEOUT_S = 2.0      # Quit waits this long for the port to close
 WRITE_TIMEOUT_S = 0.5     # A send that can't finish in this time counts as a lost link
 NEW_PORT_SETTLE_S = 1.0   # A port that has just appeared is left alone this long before opening
@@ -683,6 +683,22 @@ class CommsTUI:
                 cmd = pb.Command(pid_revert_command=pb.PidRevertCommand(axis=axis))
                 self.send_command(cmd)
 
+    def status_text(self) -> str:
+        """The status line: what the link is doing, and any OS call it's stuck in."""
+        with self.link_lock:
+            state, board, target = self.state, self.board, self.target
+            waited = int(time.monotonic() - self.search_started)
+        if state == CONNECTED:
+            text = f"CONNECTED  {board.label()}"
+        elif state == SEARCHING:
+            text = f"SEARCHING for {target.describe()}... {waited} s"
+        else:
+            text = "CONNECTION: CHOOSE A BOARD"
+        stuck = self.stuck_on()
+        if stuck:
+            text += f"  |  waiting on the OS: {stuck}"
+        return text
+
     def draw(self, stdscr):
         stdscr.erase()
         h, w = stdscr.getmaxyx()
@@ -690,19 +706,9 @@ class CommsTUI:
         stdscr.addstr(0, 0, "=== OHPOSSUM CONTROLS - USB CDC PROTOCOL TUI ==="[:w-1], curses.A_BOLD)
 
         with self.link_lock:
-            state, board, target = self.state, self.board, self.target
+            state = self.state
             candidates = list(self.candidates)
-            waited = int(time.monotonic() - self.search_started)
-        if state == CONNECTED:
-            link = f"CONNECTED  {board.label()}"
-        elif state == SEARCHING:
-            link = f"SEARCHING for {target.describe()}... {waited} s"
-        stuck = self.stuck_on()
-        if stuck:
-            link += f"  |  waiting on the OS: {stuck}"
-        else:
-            link = "CONNECTION: CHOOSE A BOARD"
-        stdscr.addstr(1, 0, link[:w-1], curses.A_REVERSE)
+        stdscr.addstr(1, 0, self.status_text()[:w-1], curses.A_REVERSE)
 
         if state == PICKING:
             self.draw_picker(stdscr, candidates, h, w)

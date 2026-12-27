@@ -296,6 +296,41 @@ def test_open_errors_in_plain_words():
     assert len(comms_tui.describe_open_error(serial.SerialException("x" * 200))) == 80
 
 
+# --- Status line ---
+
+def test_status_line_follows_the_state(usb, start_tui):
+    usb.plug("COM5", "AAAA1111")
+    tui = start_tui()
+    assert wait_for(listed(tui, 1))
+    assert tui.status_text() == "CONNECTION: CHOOSE A BOARD"
+
+    choose(tui, "AAAA1111")
+    assert wait_for(connected_to(tui, "AAAA1111"))
+    assert tui.status_text() == "CONNECTED  COM5  AAAA1111"
+
+    usb.unplug("COM5")
+    assert wait_for(lambda: tui.state == comms_tui.SEARCHING)
+    assert tui.status_text().startswith("SEARCHING for board AAAA1111...")
+
+    tui.disconnect_and_pick()
+    assert tui.status_text() == "CONNECTION: CHOOSE A BOARD"
+
+
+def test_status_line_adds_a_stuck_call_in_every_state(usb, start_tui):
+    usb.plug("COM5", "AAAA1111")
+    usb.hang_open.add("COM5")
+    tui = start_tui()
+    assert wait_for(listed(tui, 1))
+    choose(tui, "AAAA1111")
+    assert wait_for(lambda: "waiting on the OS: opening COM5" in tui.status_text(), timeout=3)
+    assert tui.status_text().startswith("SEARCHING for board AAAA1111...")
+
+    tui.disconnect_and_pick()
+    assert tui.status_text().startswith("CONNECTION: CHOOSE A BOARD  |  waiting on the OS: opening COM5")
+
+    usb.release_open.set()  # Clean up
+
+
 # --- Quitting and closing ---
 
 def test_quit_closes_the_port_on_the_worker_thread(usb, start_tui):
