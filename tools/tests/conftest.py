@@ -1,8 +1,5 @@
 """Fixtures that swap the real USB ports for fake boards (see fake_usb.py)."""
 
-import threading
-import time
-
 import pytest
 
 import comms_tui
@@ -27,12 +24,10 @@ def start_tui(usb):
     def start(target=None):
         tui = comms_tui.CommsTUI(target=target)
         started.append(tui)
-        threading.Thread(target=tui.link_worker, daemon=True).start()
+        tui.start_worker()
         return tui
 
     yield start
 
     for tui in started:
-        tui.running = False
-        tui._drop("test over")
-    time.sleep(0.05)  # Let the workers see `running` before the fakes go
+        assert tui.stop(), "worker did not stop"

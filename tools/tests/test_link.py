@@ -7,6 +7,8 @@ screen is not started.
 
 import time
 
+import serial
+
 import comms_tui
 import intcomm_pb2 as pb
 from fake_usb import wait_for
@@ -231,7 +233,8 @@ def test_disconnect_while_reconnecting_goes_back_to_the_list(usb, start_tui):
 
 # --- Staying quiet ---
 
-def test_port_held_by_another_program_logs_one_counting_line(usb, start_tui):
+def test_port_held_by_another_program_logs_one_counting_line(usb, start_tui, monkeypatch):
+    monkeypatch.setattr(comms_tui, "OPEN_ERROR_GRACE_S", 0.1)
     usb.plug("COM5", "AAAA1111")
     usb.busy.add("COM5")
     tui = start_tui()
@@ -241,11 +244,87 @@ def test_port_held_by_another_program_logs_one_counting_line(usb, start_tui):
 
     lines = logs(tui)
     assert len(lines) == 1
-    assert "Can't open COM5" in lines[0]
+    assert "Can't open COM5: access denied (is another program using it?)" in lines[0]
     assert lines[0].rstrip(")").split("(x")[-1].isdigit()
 
     usb.busy.clear()
     assert wait_for(connected_to(tui, "AAAA1111"))
+
+
+def test_port_not_ready_just_after_a_replug_is_not_logged(usb, start_tui):
+    tui, _ = connect(usb, start_tui)
+    unplug_and_wait(usb, tui)
+    before = len(logs(tui))
+
+    # Windows lists the port again before it can be opened
+    usb.plug("COM5", "AAAA1111")
+    usb.busy.add("COM5")
+    time.sleep(0.3)
+    usb.busy.clear()
+
+    assert wait_for(connected_to(tui, "AAAA1111"))
+    assert not any("Can't open" in line for line in logs(tui)[before:])
+
+
+def test_a_port_that_opens_but_cannot_be_configured_is_closed_again(usb, start_tui):
+    tui, _ = connect(usb, start_tui)
+    unplug_and_wait(usb, tui)
+
+    usb.plug("COM5", "AAAA1111")
+    usb.fail_configure.add("COM5")
+    assert wait_for(lambda: len(usb.opened) >= 3)  # The first connect, then failed tries
+    failed_tries = [ser for ser in usb.opened[1:]]
+    assert all(ser.closed for ser in failed_tries)  # None left holding the port
+
+    usb.fail_configure.clear()
+    assert wait_for(connected_to(tui, "AAAA1111"))
+
+
+def test_open_errors_in_plain_words():
+    windows_busy = serial.SerialException(
+        "could not open port 'COM3': PermissionError(13, 'Access is denied.', None, 5)")
+    windows_half_removed = serial.SerialException(
+        "Cannot configure port, something went wrong. Original message: "
+        "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
+    linux_busy = serial.SerialException("[Errno 16] could not open port /dev/ttyACM0: [Errno 16] Device or resource busy")
+    linux_gone = serial.SerialException("[Errno 2] could not open port /dev/ttyACM0: [Errno 2] No such file or directory")
+
+    assert comms_tui.describe_open_error(windows_busy) == "access denied (is another program using it?)"
+    assert comms_tui.describe_open_error(windows_half_removed) == "not ready"
+    assert comms_tui.describe_open_error(linux_busy) == "busy (is another program using it?)"
+    assert comms_tui.describe_open_error(linux_gone) == "not ready"
+    assert len(comms_tui.describe_open_error(serial.SerialException("x" * 200))) == 80
+
+
+# --- Quitting and closing ---
+
+def test_quit_closes_the_port_on_the_worker_thread(usb, start_tui):
+    tui, _ = connect(usb, start_tui)
+    ser = usb.opened[-1]
+    assert tui.stop()
+    assert ser.closed
+    assert ser.closed_by is tui.worker  # Never closed under a read on another thread
+
+
+def test_disconnect_closes_the_port_on_the_worker_thread(usb, start_tui):
+    tui, _ = connect(usb, start_tui)
+    ser = usb.opened[-1]
+    tui.disconnect_and_pick()
+    assert wait_for(lambda: ser.closed)
+    assert ser.closed_by is tui.worker
+
+
+def test_quit_gives_up_on_a_driver_that_never_returns(usb, start_tui):
+    tui, board = connect(usb, start_tui)
+    board.stuck = True
+    time.sleep(0.1)  # The worker is now inside a read that won't return
+
+    started = time.monotonic()
+    assert not tui.stop(timeout=0.3)  # Reports it, rather than hanging
+    assert time.monotonic() - started < 1.0
+
+    board.unstick.set()  # Clean up: let the worker finish
+    assert wait_for(lambda: not tui.worker.is_alive())
 
 
 def test_repeated_messages_collapse_into_one_line():

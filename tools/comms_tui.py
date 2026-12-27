@@ -7,6 +7,7 @@ import time
 from collections import deque
 
 import argparse
+import os
 
 import serial
 from serial.tools import list_ports
@@ -146,6 +147,23 @@ PICKING = "PICKING"
 CONNECTED = "CONNECTED"
 
 SEARCH_PERIOD_S = 0.5
+OPEN_ERROR_GRACE_S = 2.0  # A port that won't open for this long is reported
+STOP_TIMEOUT_S = 2.0      # Quit waits this long for the port to close
+WRITE_TIMEOUT_S = 0.5     # A send that can't finish in this time counts as a lost link
+
+
+def describe_open_error(e: Exception) -> str:
+    """pyserial's open errors, in a few words."""
+    text = str(e)
+    # Checked first: Windows also wraps this one in PermissionError(13)
+    if "not functioning" in text or "FileNotFoundError" in text or "No such file" in text:
+        return "not ready"
+    if ("PermissionError(13" in text or "Access is denied" in text
+            or "Permission denied" in text or getattr(e, "errno", None) == 13):
+        return "access denied (is another program using it?)"
+    if "busy" in text.lower() or getattr(e, "errno", None) == 16:
+        return "busy (is another program using it?)"
+    return text if len(text) <= 80 else text[:77] + "..."
 
 
 class CommsTUI:
@@ -169,7 +187,15 @@ class CommsTUI:
         self.board = None
         self.candidates = []               # Shown by the picker
         self.search_started = time.monotonic()
-        self.link_lock = threading.Lock()  # Guards ser, state and board
+        self.open_failing_since = None     # Start of the current run of failed opens
+        self.link_lock = threading.Lock()  # Guards ser, state, board and pending_drop
+
+        # Only the worker thread opens, reads and closes the port. Closing it
+        # from another thread mid-read can hang on Windows, so the UI asks
+        # (pending_drop) and wakes the worker instead
+        self.worker = None
+        self.wake = threading.Event()
+        self.pending_drop = None
 
         self.running = True
         self.lock = threading.Lock()       # Guards the log and telemetry
@@ -200,16 +226,25 @@ class CommsTUI:
     # --- Connection ---
 
     def _connect(self, board: Board) -> bool:
+        ser = None
         try:
-            ser = serial.Serial(board.port, self.baud, timeout=0.05)
+            ser = serial.Serial(board.port, self.baud, timeout=0.05, write_timeout=WRITE_TIMEOUT_S)
             ser.dtr = True  # The firmware only counts the link as up with DTR set
             ser.rts = True
             # The firmware drops frames while the port is closed, so data starts
             # cleanly from here. A partial frame would only count as a CRC error
             ser.reset_input_buffer()
-        except (serial.SerialException, OSError) as e:
-            self.log(f"Can't open {board.port}: {e}")  # Repeats collapse into a count
+        except (serial.SerialException, OSError, ValueError) as e:
+            # Opened but not configured: close it, or this program keeps the
+            # port and every later attempt is refused
+            if ser is not None:
+                try:
+                    ser.close()
+                except (serial.SerialException, OSError):
+                    pass
+            self._open_failed(board, e)
             return False
+        self.open_failing_since = None
 
         with self.link_lock:
             self.ser = ser
@@ -224,6 +259,18 @@ class CommsTUI:
         self.send_command(pb.Command(system_action=pb.GIMBAL_READ))
         self.send_command(pb.Command(system_action=pb.HEALTH_READ))
         return True
+
+    def _open_failed(self, board: Board, e: Exception):
+        """
+        Quiet at first: just after an unplug or replug, Windows can list a port
+        that can't be opened yet. Reported only if it keeps failing (most likely
+        another program has the port).
+        """
+        now = time.monotonic()
+        if self.open_failing_since is None:
+            self.open_failing_since = now
+        if now - self.open_failing_since >= OPEN_ERROR_GRACE_S:
+            self.log(f"Can't open {board.port}: {describe_open_error(e)}")  # Repeats collapse into a count
 
     def _drop(self, reason: str, next_state: str = SEARCHING, failed=None):
         """
@@ -249,6 +296,28 @@ class CommsTUI:
                 self.stale = True
             self.log(f"Disconnected from {board.port}: {reason}")
 
+    def _request_drop(self, reason: str, next_state: str = SEARCHING, failed=None):
+        """For other threads: the worker closes the port at its next step (within 50 ms)."""
+        with self.link_lock:
+            # [D] (back to the connection view) wins over a plain disconnect
+            if self.pending_drop is None or next_state == PICKING:
+                self.pending_drop = (reason, next_state, failed)
+        self.wake.set()
+
+    def start_worker(self):
+        self.worker = threading.Thread(target=self.link_worker, daemon=True)
+        self.worker.start()
+
+    def stop(self, timeout: float = STOP_TIMEOUT_S) -> bool:
+        """Stop the worker, which closes the port. False if it didn't finish in time."""
+        self.running = False
+        self.wake.set()
+        if self.worker is not None:
+            self.worker.join(timeout)
+            return not self.worker.is_alive()
+        self._drop("quit")
+        return True
+
     def disconnect_and_pick(self):
         """
         [D], while connected or reconnecting: drop the board and go back to the
@@ -258,9 +327,7 @@ class CommsTUI:
             was_reconnecting = self.state == SEARCHING and self.ser is None
             given_up = self.target.describe()
             self.target = Target()
-        self._drop("disconnected by user", next_state=PICKING)
-        with self.link_lock:
-            self.state = PICKING
+        self._request_drop("disconnected by user", next_state=PICKING)
         if was_reconnecting:
             self.log(f"Stopped reconnecting to {given_up}")
 
@@ -272,6 +339,7 @@ class CommsTUI:
             self.target = Target.for_board(board)
             self.state = SEARCHING
             self.search_started = time.monotonic()
+        self.wake.set()  # Connect now, not at the next search
 
     def _search(self):
         try:
@@ -289,6 +357,8 @@ class CommsTUI:
             return
 
         action = decide(boards)
+        if action != CONNECT:
+            self.open_failing_since = None  # Not listed any more: start counting afresh
         if action == CONNECT:
             self._connect(boards[0])
         elif action == PICK:
@@ -302,11 +372,17 @@ class CommsTUI:
         buf = bytearray()
         while self.running:
             with self.link_lock:
+                request, self.pending_drop = self.pending_drop, None
+            if request is not None:
+                self._drop(*request)
+
+            with self.link_lock:
                 ser = self.ser
             if ser is None:
                 buf.clear()
                 self._search()
-                time.sleep(SEARCH_PERIOD_S)
+                self.wake.wait(SEARCH_PERIOD_S)  # A request or a pick wakes it early
+                self.wake.clear()
                 continue
 
             try:
@@ -323,6 +399,8 @@ class CommsTUI:
                 else:
                     buf.append(b)
 
+        self._drop("quit")  # Closed here, on the thread that reads it
+
     def send_command(self, cmd: pb.Command):
         """Sent now or not at all: commands are never queued for after a reconnect."""
         kind = cmd.WhichOneof("cmd")
@@ -336,10 +414,12 @@ class CommsTUI:
         self.packet_id += 1
         wire = frame_packet(pb.IntcommPacket(command=cmd))
         try:
+            # Waits for the bytes to go, but never longer than WRITE_TIMEOUT_S, so a
+            # stuck device can't freeze the UI. (No flush(): on Windows it loops
+            # until the output drains, which a stuck device never does)
             ser.write(wire)
-            ser.flush()
         except (serial.SerialException, OSError, TypeError, AttributeError):
-            self._drop("device removed or reset", failed=ser)
+            self._request_drop("device removed or reset", failed=ser)
             self.log(f"Not connected: {kind} not sent")
             return
         self.log(f"TX Command (id={cmd.packet_id}, type={kind})")
@@ -441,8 +521,7 @@ class CommsTUI:
     def run(self, stdscr):
         curses.curs_set(0)
         stdscr.nodelay(True)
-        link_thread = threading.Thread(target=self.link_worker, daemon=True)
-        link_thread.start()
+        self.start_worker()
 
         while self.running:
             self.draw(stdscr)
@@ -539,8 +618,6 @@ class CommsTUI:
                 axis, _ = split_axis(val)
                 cmd = pb.Command(pid_revert_command=pb.PidRevertCommand(axis=axis))
                 self.send_command(cmd)
-
-        self._drop("quit")
 
     def draw(self, stdscr):
         stdscr.erase()
@@ -640,9 +717,12 @@ if __name__ == "__main__":
 
     tui = CommsTUI(args.baud, Target(serial=args.serial, port=args.port))
     try:
-        curses.wrapper(tui.run)
+        curses.wrapper(tui.run)  # Restores the terminal however it exits
     except KeyboardInterrupt:
         pass
     finally:
-        tui.running = False
-        tui._drop("quit")
+        if not tui.stop():
+            # A serial driver call that never returns (seen on Windows after an
+            # unplug): don't hang, the OS releases the port when the process ends
+            print("The serial port didn't close in time; exiting anyway.", flush=True)
+            os._exit(0)

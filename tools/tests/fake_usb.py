@@ -28,6 +28,8 @@ class FakeBoard:
         self.vid = vid
         self.pid = pid
         self.plugged = True
+        self.stuck = False                 # Reads never return (a hung driver)
+        self.unstick = threading.Event()   # Lets a stuck read return, for clean-up
         self.to_host = bytearray()
         self.from_host = bytearray()
         self.cond = threading.Condition()
@@ -48,17 +50,35 @@ class FakeBoard:
 class FakeSerial:
     """Stands in for serial.Serial on a FakeBoard."""
 
-    def __init__(self, board, timeout):
+    def __init__(self, board, timeout, fail_configure=False):
         self.board = board
         self.timeout = timeout
-        self.dtr = False
+        self.fail_configure = fail_configure
+        self.closed = False
+        self.closed_by = None  # The thread that closed it
+        self._dtr = False
         self.rts = False
+
+    @property
+    def dtr(self):
+        return self._dtr
+
+    @dtr.setter
+    def dtr(self, value):
+        # A device still being torn down (or set up) by Windows: opens, then fails
+        if self.fail_configure:
+            raise serial.SerialException(
+                "Cannot configure port, something went wrong. Original message: "
+                "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
+        self._dtr = value
 
     def _check(self):
         if not self.board.plugged:
             raise serial.SerialException("device removed")
 
     def read(self, size):
+        if self.board.stuck:
+            self.board.unstick.wait()
         self._check()
         with self.board.cond:
             if not self.board.to_host:
@@ -80,7 +100,8 @@ class FakeSerial:
         self.board.to_host.clear()
 
     def close(self):
-        pass
+        self.closed = True
+        self.closed_by = threading.current_thread()
 
 
 class FakeUsb:
@@ -88,7 +109,9 @@ class FakeUsb:
 
     def __init__(self):
         self.boards = {}
-        self.busy = set()  # Ports another program holds open
+        self.busy = set()            # Ports another program holds open
+        self.fail_configure = set()  # Ports that open but can't be configured
+        self.opened = []             # Every FakeSerial handed out
 
     def plug(self, port, serial_number, vid=GIMBAL_VID, pid=GIMBAL_PID):
         board = FakeBoard(port, serial_number, vid, pid)
@@ -105,12 +128,16 @@ class FakeUsb:
         return [SimpleNamespace(device=b.port, serial_number=b.serial_number, vid=b.vid, pid=b.pid)
                 for b in self.boards.values()]
 
-    def open(self, port, baud=115200, timeout=None):
-        if port in self.busy:
-            raise serial.SerialException(f"could not open port {port}: access denied")
+    def open(self, port, baud=115200, timeout=None, write_timeout=None):
+        if port in self.busy:  # As Windows reports it
+            raise serial.SerialException(
+                f"could not open port '{port}': PermissionError(13, 'Access is denied.', None, 5)")
         if port not in self.boards:
-            raise serial.SerialException(f"could not open port {port}: not found")
-        return FakeSerial(self.boards[port], timeout or 0.05)
+            raise serial.SerialException(
+                f"could not open port '{port}': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2)")
+        ser = FakeSerial(self.boards[port], timeout or 0.05, fail_configure=port in self.fail_configure)
+        self.opened.append(ser)
+        return ser
 
 
 def wait_for(cond, timeout=2.0):
