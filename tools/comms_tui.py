@@ -6,8 +6,13 @@ import threading
 import time
 from collections import deque
 
+import argparse
+
 import serial
+from serial.tools import list_ports
+
 import intcomm_pb2 as pb
+from discovery import CONNECT, PICK, Board, Target, decide, matching_boards
 
 # --- COBS & CRC-16 Framing ---
 
@@ -136,17 +141,44 @@ def bit_names(enum, mask: int) -> str:
 
 # --- TUI Application ---
 
+SEARCHING = "SEARCHING"
+PICKING = "PICKING"
+CONNECTED = "CONNECTED"
+
+SEARCH_PERIOD_S = 0.5
+
+
 class CommsTUI:
-    def __init__(self, port: str, baud: int = 115200):
-        self.ser = serial.Serial(port, baud, timeout=0.05)
-        self.ser.dtr = True
-        self.ser.rts = True
+    """
+    Starts in the connection view, listing every gimbal found (one or many):
+    nothing connects until you choose. After that the session is locked to
+    that board: if the link drops, it reconnects to that board only, under
+    whatever port name it comes back on. [D], while connected or reconnecting,
+    drops it and goes back to the connection view.
+
+    A board given on the command line (--serial, --port) is already a choice,
+    so it connects without the connection view.
+    """
+
+    def __init__(self, baud: int = 115200, target: Target = None):
+        self.baud = baud
+        self.target = target or Target()  # Locked to one board once chosen
+        chosen = bool(self.target.serial or self.target.port)
+        self.state = SEARCHING if chosen else PICKING
+        self.ser = None
+        self.board = None
+        self.candidates = []               # Shown by the picker
+        self.search_started = time.monotonic()
+        self.link_lock = threading.Lock()  # Guards ser, state and board
 
         self.running = True
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()       # Guards the log and telemetry
         self.packet_id = 1
 
         self.logs = deque(maxlen=200)
+        self.last_log = None
+        self.last_log_count = 0
+        self.stale = True
         self.latest_axis = "No AxisInfo stream received yet"
         self.latest_pid = "No PidInfo stream received yet"
         self.latest_health = "No FaultReport received yet"
@@ -154,36 +186,163 @@ class CommsTUI:
         self.stream_counts = {"axis": 0, "pid": 0, "crc_err": 0}
 
     def log(self, msg: str):
+        """Repeats of the same message become one line with a count, so nothing floods the log."""
         ts = time.strftime("%H:%M:%S")
         with self.lock:
-            self.logs.append(f"[{ts}] {msg}")
+            if msg == self.last_log and self.logs:
+                self.last_log_count += 1
+                self.logs[-1] = f"[{ts}] {msg} (x{self.last_log_count})"
+            else:
+                self.last_log = msg
+                self.last_log_count = 1
+                self.logs.append(f"[{ts}] {msg}")
 
-    def send_command(self, cmd: pb.Command):
-        cmd.packet_id = self.packet_id
-        self.packet_id += 1
-        pkt = pb.IntcommPacket(command=cmd)
-        wire = frame_packet(pkt)
-        self.ser.write(wire)
-        self.ser.flush()
-        self.log(f"TX Command (id={cmd.packet_id}, type={cmd.WhichOneof('cmd')})")
+    # --- Connection ---
 
-    def rx_worker(self):
+    def _connect(self, board: Board) -> bool:
+        try:
+            ser = serial.Serial(board.port, self.baud, timeout=0.05)
+            ser.dtr = True  # The firmware only counts the link as up with DTR set
+            ser.rts = True
+            # The firmware drops frames while the port is closed, so data starts
+            # cleanly from here. A partial frame would only count as a CRC error
+            ser.reset_input_buffer()
+        except (serial.SerialException, OSError) as e:
+            self.log(f"Can't open {board.port}: {e}")  # Repeats collapse into a count
+            return False
+
+        with self.link_lock:
+            self.ser = ser
+            self.board = board
+            self.target = Target.for_board(board)  # Lock the session to this board
+            self.state = CONNECTED
+        with self.lock:
+            self.stale = False
+        self.log(f"Connected: {board.label()}")
+
+        # Show the real state straight away (after a reconnect it will be FREE)
+        self.send_command(pb.Command(system_action=pb.GIMBAL_READ))
+        self.send_command(pb.Command(system_action=pb.HEALTH_READ))
+        return True
+
+    def _drop(self, reason: str, next_state: str = SEARCHING, failed=None):
+        """
+        Close the port once, log once, and go back to looking. Safe to call twice.
+        `failed` is the port a read or write failed on: ignored if that port is
+        no longer the current one (already dropped, perhaps by [D]).
+        """
+        with self.link_lock:
+            ser, board = self.ser, self.board
+            if failed is not None and ser is not failed:
+                return
+            if ser is None and self.state == next_state:
+                return
+            self.ser = None
+            self.state = next_state
+            self.search_started = time.monotonic()
+        if ser is not None:
+            try:
+                ser.close()  # Release it, so Linux reuses the same ttyACM name
+            except (serial.SerialException, OSError):
+                pass
+            with self.lock:
+                self.stale = True
+            self.log(f"Disconnected from {board.port}: {reason}")
+
+    def disconnect_and_pick(self):
+        """
+        [D], while connected or reconnecting: drop the board and go back to the
+        connection view, which lists every gimbal found, this one included.
+        """
+        with self.link_lock:
+            was_reconnecting = self.state == SEARCHING and self.ser is None
+            given_up = self.target.describe()
+            self.target = Target()
+        self._drop("disconnected by user", next_state=PICKING)
+        with self.link_lock:
+            self.state = PICKING
+        if was_reconnecting:
+            self.log(f"Stopped reconnecting to {given_up}")
+
+    def pick(self, index: int):
+        with self.link_lock:
+            if self.state != PICKING or not 0 <= index < len(self.candidates):
+                return
+            board = self.candidates[index]
+            self.target = Target.for_board(board)
+            self.state = SEARCHING
+            self.search_started = time.monotonic()
+
+    def _search(self):
+        try:
+            ports = list_ports.comports()
+        except OSError:
+            return
+        with self.link_lock:
+            target = self.target
+            state = self.state
+        boards = matching_boards(ports, target)
+
+        if state == PICKING:
+            with self.link_lock:
+                self.candidates = boards
+            return
+
+        action = decide(boards)
+        if action == CONNECT:
+            self._connect(boards[0])
+        elif action == PICK:
+            with self.link_lock:
+                self.candidates = boards
+                self.state = PICKING
+            self.log(f"{len(boards)} gimbals found: choose one")
+
+    def link_worker(self):
+        """Owns the connection: search, connect, read, and search again on any error."""
         buf = bytearray()
         while self.running:
+            with self.link_lock:
+                ser = self.ser
+            if ser is None:
+                buf.clear()
+                self._search()
+                time.sleep(SEARCH_PERIOD_S)
+                continue
+
             try:
-                chunk = self.ser.read(256)
-                if not chunk:
-                    continue
-                for b in chunk:
-                    if b == 0x00:
-                        if buf:
-                            self._handle_frame(bytes(buf))
-                            buf.clear()
-                    else:
-                        buf.append(b)
-            except Exception as e:
-                self.log(f"RX Serial Error: {e}")
-                time.sleep(0.2)
+                chunk = ser.read(256)
+            except (serial.SerialException, OSError, TypeError, AttributeError):
+                self._drop("device removed or reset", failed=ser)
+                continue
+
+            for b in chunk:
+                if b == 0x00:
+                    if buf:
+                        self._handle_frame(bytes(buf))
+                    buf.clear()
+                else:
+                    buf.append(b)
+
+    def send_command(self, cmd: pb.Command):
+        """Sent now or not at all: commands are never queued for after a reconnect."""
+        kind = cmd.WhichOneof("cmd")
+        with self.link_lock:
+            ser = self.ser
+        if ser is None:
+            self.log(f"Not connected: {kind} not sent")
+            return
+
+        cmd.packet_id = self.packet_id
+        self.packet_id += 1
+        wire = frame_packet(pb.IntcommPacket(command=cmd))
+        try:
+            ser.write(wire)
+            ser.flush()
+        except (serial.SerialException, OSError, TypeError, AttributeError):
+            self._drop("device removed or reset", failed=ser)
+            self.log(f"Not connected: {kind} not sent")
+            return
+        self.log(f"TX Command (id={cmd.packet_id}, type={kind})")
 
     def _handle_frame(self, frame: bytes):
         try:
@@ -191,7 +350,7 @@ class CommsTUI:
         except Exception as e:
             with self.lock:
                 self.stream_counts["crc_err"] += 1
-            self.log(f"RX Drop: {e}")
+            self.log(f"RX Drop: {e}")  # Repeats collapse into one line
             return
 
         which = pkt.WhichOneof("payload")
@@ -282,9 +441,8 @@ class CommsTUI:
     def run(self, stdscr):
         curses.curs_set(0)
         stdscr.nodelay(True)
-        rx_thread = threading.Thread(target=self.rx_worker, daemon=True)
-        rx_thread.start()
-        self.log(f"Connected to {self.ser.port}")
+        link_thread = threading.Thread(target=self.link_worker, daemon=True)
+        link_thread.start()
 
         while self.running:
             self.draw(stdscr)
@@ -295,6 +453,17 @@ class CommsTUI:
 
             if ch in (ord("q"), ord("Q")):
                 self.running = False
+                continue
+
+            with self.link_lock:
+                picking = self.state == PICKING
+            if picking:
+                if ord("1") <= ch <= ord("9"):
+                    self.pick(ch - ord("1"))
+                continue  # Command keys do nothing while choosing a board
+
+            if ch in (ord("d"), ord("D")):
+                self.disconnect_and_pick()
             elif ch == ord("1"):
                 self.send_command(pb.Command(system_action=pb.GIMBAL_ARM))
             elif ch == ord("2"):
@@ -371,19 +540,39 @@ class CommsTUI:
                 cmd = pb.Command(pid_revert_command=pb.PidRevertCommand(axis=axis))
                 self.send_command(cmd)
 
-        self.ser.close()
+        self._drop("quit")
 
     def draw(self, stdscr):
         stdscr.erase()
         h, w = stdscr.getmaxyx()
 
         stdscr.addstr(0, 0, "=== OHPOSSUM CONTROLS - USB CDC PROTOCOL TUI ==="[:w-1], curses.A_BOLD)
-        menu = (
-            "[1] Arm  [2] Free  [3] Read State  [4] Read Saved Config  [A] Read Active Config  [5] Save Config\n"
-            "[6] Setpoint  [7] Stream On/Off + Hz  [8] Set PID  [9] Revert PID  [0] Read Health\n"
-            "[H] Home  [M] Set Motion  [R] Revert Motion  [Q] Quit"
+
+        with self.link_lock:
+            state, board, target = self.state, self.board, self.target
+            candidates = list(self.candidates)
+            waited = int(time.monotonic() - self.search_started)
+        if state == CONNECTED:
+            link = f"CONNECTED  {board.label()}"
+        elif state == SEARCHING:
+            link = f"SEARCHING for {target.describe()}... {waited} s"
+        else:
+            link = "CONNECTION: CHOOSE A BOARD"
+        stdscr.addstr(1, 0, link[:w-1], curses.A_REVERSE)
+
+        if state == PICKING:
+            self.draw_picker(stdscr, candidates, h, w)
+            stdscr.refresh()
+            return
+
+        menu = (  # Each line fits in 80 columns
+            "[1] Arm  [2] Free  [H] Home  [D] Disconnect / Change Board  [Q] Quit",
+            "[3] Read State  [0] Read Health  [4] Read Saved Config  [A] Read Active Config",
+            "[5] Save Config  [6] Setpoint  [7] Streams  [8] Set PID  [9] Revert PID",
+            "[M] Set Motion  [R] Revert Motion",
         )
-        stdscr.addstr(2, 0, menu)
+        for i, line in enumerate(menu):
+            stdscr.addstr(2 + i, 0, line[:w-1])
 
         with self.lock:
             counts = dict(self.stream_counts)
@@ -392,33 +581,68 @@ class CommsTUI:
             health_str = self.latest_health
             status_str = self.latest_status
             log_lines = list(self.logs)
+            stale = self.stale
 
-        stdscr.addstr(6, 0, f"--- LIVE TELEMETRY (Axis pkts: {counts['axis']} | PID pkts: {counts['pid']} | CRC Err: {counts['crc_err']}) ---"[:w-1], curses.A_BOLD)
-        stdscr.addstr(7, 2, status_str[:w-3])
-        stdscr.addstr(8, 2, axis_str[:w-3])
-        stdscr.addstr(9, 2, pid_str[:w-3])
-        stdscr.addstr(10, 2, health_str[:w-3])
+        title = "--- LAST TELEMETRY (STALE: NOT CONNECTED)" if stale else "--- LIVE TELEMETRY"
+        stdscr.addstr(7, 0, f"{title} (Axis pkts: {counts['axis']} | PID pkts: {counts['pid']} | CRC Err: {counts['crc_err']}) ---"[:w-1], curses.A_BOLD)
+        stdscr.addstr(8, 2, status_str[:w-3])
+        stdscr.addstr(9, 2, axis_str[:w-3])
+        stdscr.addstr(10, 2, pid_str[:w-3])
+        stdscr.addstr(11, 2, health_str[:w-3])
 
-        stdscr.addstr(11, 0, "--- COMMAND & ACK LOG ---"[:w-1], curses.A_BOLD)
-        avail_rows = max(1, h - 13)
+        stdscr.addstr(12, 0, "--- COMMAND & ACK LOG ---"[:w-1], curses.A_BOLD)
+        avail_rows = max(1, h - 14)
         for idx, line in enumerate(log_lines[-avail_rows:]):
-            if 12 + idx < h - 1:
-                stdscr.addstr(12 + idx, 0, line[:w-1])
+            if 13 + idx < h - 1:
+                stdscr.addstr(13 + idx, 0, line[:w-1])
 
         stdscr.refresh()
 
+    def draw_picker(self, stdscr, candidates, h, w):
+        if not candidates:
+            stdscr.addstr(3, 0, "No gimbals found. Plug one in: it will appear here.  [Q] Quit"[:w-1])
+        else:
+            stdscr.addstr(3, 0, "Press a number to connect:"[:w-1])
+            for i, b in enumerate(candidates[:9]):
+                stdscr.addstr(5 + i, 2, f"[{i + 1}] {b.label()}"[:w-3])
+            stdscr.addstr(5 + min(len(candidates), 9) + 1, 0, "[Q] Quit"[:w-1])
+
+        with self.lock:
+            log_lines = list(self.logs)
+        top = 16
+        if top < h - 1:
+            stdscr.addstr(top - 1, 0, "--- LOG ---"[:w-1], curses.A_BOLD)
+            for idx, line in enumerate(log_lines[-max(1, h - top - 1):]):
+                if top + idx < h - 1:
+                    stdscr.addstr(top + idx, 0, line[:w-1])
+
+
+def list_boards():
+    boards = matching_boards(list_ports.comports())
+    if not boards:
+        print("No gimbals found.")
+    for b in boards:
+        print(b.label())
+
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: uv run comms_tui.py <COM_PORT> [BAUD]")
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description="Gimbal comms TUI. Finds the gimbal on its own and reconnects after an unplug or reset.")
+    parser.add_argument("--serial", help="Only this board (its USB serial, or the start of it)")
+    parser.add_argument("--port", help="Only this port name (any device), e.g. COM5 or /dev/ttyACM0")
+    parser.add_argument("--baud", type=int, default=115200)
+    parser.add_argument("--list", action="store_true", help="List the gimbals found and exit")
+    args = parser.parse_args()
 
-    port = sys.argv[1]
-    baud = int(sys.argv[2]) if len(sys.argv) > 2 else 115200
-    tui = CommsTUI(port, baud)
+    if args.list:
+        list_boards()
+        sys.exit(0)
+
+    tui = CommsTUI(args.baud, Target(serial=args.serial, port=args.port))
     try:
         curses.wrapper(tui.run)
+    except KeyboardInterrupt:
+        pass
     finally:
         tui.running = False
-        if getattr(tui, "ser", None) and tui.ser.is_open:
-            tui.ser.close()
+        tui._drop("quit")

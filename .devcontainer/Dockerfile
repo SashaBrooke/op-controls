@@ -67,5 +67,13 @@ RUN git clone https://github.com/raspberrypi/openocd.git /home/package/openocd -
     make -j$(nproc) && \
     make install
 
+# uv, for the Python tools in tools/ (comms TUI and its tests)
+COPY --from=ghcr.io/astral-sh/uv:0.11.7 /uv /uvx /bin/
+
+# Keep the container's Python environment out of the shared workspace, so it
+# never clashes with tools/.venv made on the host
+ENV UV_PROJECT_ENVIRONMENT=/home/dev/.venv-tools
+ENV UV_LINK_MODE=copy
+
 # Final working directory
 WORKDIR /home/Desktop

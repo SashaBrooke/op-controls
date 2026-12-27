@@ -22,4 +22,6 @@ src/proto/uart.pb.h
 *.pyo
 *.pyd
 **.venv/
+__pycache__/
+.pytest_cache/
 **.env/

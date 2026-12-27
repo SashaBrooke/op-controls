@@ -1,4 +1,5 @@
 #include "tusb.h"
+#include "pico/unique_id.h"
 
 #define USB_VID   0x2E8A // Raspberry Pi
 #define USB_PID   0x000A // CDC Serial
@@ -44,7 +45,7 @@ static char const *string_desc_arr[] = {
     (const char[]){0x09, 0x04}, // 0: English (0x0409)
     "OhPossum",                 // 1: Manufacturer
     "Gimbal Controller",        // 2: Product
-    "000001",                   // 3: Serial
+    NULL,                       // 3: Serial: the chip's unique ID (see below)
     "Gimbal CDC",               // 4: CDC Interface
 };
 
@@ -59,6 +60,18 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     } else {
         if (index >= sizeof(string_desc_arr) / sizeof(string_desc_arr[0])) return NULL;
         const char *str = string_desc_arr[index];
+
+        // Each board reports its own flash unique ID as its USB serial, so the
+        // host can tell boards apart and find this one again by any port name.
+        // The SDK reads the ID once before main(), so this never touches flash
+        static char serial[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+        if (index == 3) {
+            if (serial[0] == '\0') {
+                pico_get_unique_board_id_string(serial, sizeof(serial));
+            }
+            str = serial;
+        }
+
         chr_count = (uint8_t)strlen(str);
         if (chr_count > 31) chr_count = 31;
         for (uint8_t i = 0; i < chr_count; i++) _desc_str[1 + i] = str[i];

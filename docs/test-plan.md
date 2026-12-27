@@ -42,6 +42,8 @@ Background for expected results: [safety.md](safety.md).
 **Record for each test**: pass or fail, the firmware commit, and anything odd
 in the TUI log.
 
+Start the TUI with `uv run comms_tui.py` (no port needed: it finds the board).
+
 ---
 
 ## 1. Automated gate [U]
@@ -94,9 +96,37 @@ save and load, and real timing.
 | 2.3 | Watch the fault report line for 5 s | Repeats about once a second. The log only shows changes | [U] + [M] |
 | 2.4 | Press `1` (arm) | `UNSET_LIMITS` | [U] + [M] |
 | 2.5 | Close the TUI for 2 s, reopen | Report shows `COMMS_LINK_DOWN` and `COMMS_LINK_LOST` raised, active none | [U] + [M] |
-| 2.6 | Unplug USB for a few seconds, plug back in, restart the TUI | Both link bits raised, nothing else. Still FREE. (Dropouts shorter than 50 ms raise nothing; unit tested only, since a host re-enumerates on any real unplug) | [U] + [M] |
+| 2.6 | Unplug USB for a few seconds, plug it back in | The TUI reconnects by itself (section 2A). Both link bits raised, nothing else. Still FREE. (Dropouts shorter than 50 ms raise nothing; unit tested only, since a host re-enumerates on any real unplug) | [U] + [M] |
 | 2.7 | If the board is a first flash of this layout: `4` | Saved config shows the defaults: gains 0, Kv 0, `max_vel=350`, `max_accel=1050`, `homing vel=45 acc=90` | [M] |
 | 2.8 | Send any command | Every command gets exactly one ack, with the same packet id | [U] + [M] |
+
+### 2A. Discovery and reconnection
+
+Unit tests, from `tools/`: `uv run pytest` (Windows, Linux or the devcontainer).
+
+- `test_discovery.py`: which boards match, and when to connect, pick or wait.
+- `test_link.py`: connection handling against fake boards in memory. Covers
+  every [U] step below, apart from real USB timing and OS port naming.
+
+The manual steps confirm it with real USB, port names and drivers.
+
+| # | Step | Expected | Cover |
+|---|---|---|---|
+| 2A.1 | `uv run comms_tui.py --list` with one board | One line: its port and a 16-character serial (not `000001`) | [M] |
+| 2A.2 | Start the TUI with no board plugged in | Connection view: `No gimbals found`. No log lines | [U] + [M] |
+| 2A.3 | Plug the board in | It appears in the list within about a second. It does **not** connect on its own | [U] + [M] |
+| 2A.4 | Press its number | Connects. One `Connected:` line. State and health read straight away | [U] + [M] |
+| 2A.5 | Unplug for 5 s | One `Disconnected` line, then silence. Status line `SEARCHING for board … N s`. Telemetry marked stale | [U] + [M] |
+| 2A.6 | While unplugged, press `1` | `Not connected: ... not sent`. No crash | [U] + [M] |
+| 2A.7 | Plug back in, into a different USB socket | Reconnects by itself (possibly on a different port name). Shows FREE, link bits raised. The `1` from 2A.6 is not sent | [U] + [M] |
+| 2A.8 | Press the board's reset (or reflash it) while connected | Disconnects once, keeps searching through the reflash, reconnects when the firmware runs | [M] |
+| 2A.9 | While connected, plug in a second Pico (any Pico SDK USB serial) | Ignored: still connected to the first | [U] + [M] |
+| 2A.10 | Unplug the first board | Searches for that board only. Does **not** connect to the second | [U] + [M] |
+| 2A.11 | While it's searching (2A.10), press `D` | `Stopped reconnecting` line. Connection view lists the boards present. Plugging the first board back in only adds it to the list | [U] + [M] |
+| 2A.12 | While connected, press `D` | Connection view lists every board, including this one. Press a number: connects to that one | [U] + [M] |
+| 2A.13 | `uv run comms_tui.py --serial <first few characters>` | Connects to that board straight away, without the connection view | [U] + [M] |
+| 2A.14 | Open another program on the board's port, then choose the board in the TUI | One `Can't open` line, with a count that goes up; no flood. Connects once the other program closes the port | [U] + [M] |
+| 2A.15 | First flash of this firmware on Windows | The board may get a new COM number once (new serial). It still appears in the connection view | [M] |
 
 ---
 
@@ -277,7 +307,7 @@ Tracking script. Close the TUI first: only one program can hold the port.
 The gimbal must be homed; closing the TUI leaves it FREE with limits still set.
 
 ```python
-# Run from tools/:  uv run python track.py <PORT>
+# Run from tools/:  uv run python track.py <PORT>   (find the port with: uv run comms_tui.py --list)
 import sys, time, threading, serial
 import intcomm_pb2 as pb
 from comms_tui import frame_packet
@@ -380,6 +410,7 @@ above. The rest are listed here so nothing is missed.
 |---|---|---|---|
 | 1 Automated gate | | | |
 | 2 Boot and link | | | |
+| 2A Discovery and reconnection | | | |
 | 3 Timing | | | |
 | 4 Faults and watchdogs | | | |
 | 5 Homing | | | |

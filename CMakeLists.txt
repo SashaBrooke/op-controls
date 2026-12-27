@@ -115,6 +115,7 @@ if(TARGET_GROUP STREQUAL "FIRMWARE")
     target_link_libraries(${PROJECT_NAME}
         pico_stdlib
         pico_flash
+        pico_unique_id
         hardware_i2c
         hardware_pwm
         hardware_flash
