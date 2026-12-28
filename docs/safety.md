@@ -62,8 +62,8 @@ Defined in `lib/op-comms/intcomm.proto`. Each value is a **bit position** in a
 
 | `FaultBit` | Raised when | Raised by | Gimbal modes | Clears when |
 |---|---|---|---|---|
-| `PAN_LOWER_LIMIT`, `PAN_UPPER_LIMIT` | A limit switch is pressed (see [Homing](#homing) for which switches count while homing; a run starting on the upper switch faults). Both at once, always | Limit module | Armed, homing | Gimbal is `FREE` |
-| `TILT_LOWER_LIMIT`, `TILT_UPPER_LIMIT` | As above (no tilt switches yet) | Limit module | Armed, homing | Gimbal is `FREE` |
+| `PAN_LOWER_LIMIT`, `PAN_UPPER_LIMIT` | A limit switch is pressed, in any mode. The only exception is the switch a homing run is seeking or clearing. See [Limit switches](#limit-switches) | Limit module | Any | FREE: the switch released for 20 ms. Armed or homing: latched until `FREE`, then as FREE (stays while pressed) |
+| `TILT_LOWER_LIMIT`, `TILT_UPPER_LIMIT` | As above (only with `TILT_AXIS_PRESENT`) | Limit module | Any | As above |
 | `PAN_ENCODER_FAIL` | An encoder read fails | Sensor module | Any | A read succeeds |
 | `TILT_ENCODER_FAIL` | As above (only with `TILT_AXIS_PRESENT`) | Sensor module | Any | A read succeeds |
 | `HEALTH_MANAGER_STALL` | No health manager heartbeat for 100 ms | Control task | Armed, homing | Gimbal is `FREE` |
@@ -78,6 +78,38 @@ Defined in `lib/op-comms/intcomm.proto`. Each value is a **bit position** in a
 
 The other `WarningBit` values (magnet strength, encoder read retry) are defined
 but **nothing raises them yet**.
+
+## Limit switches
+
+The switches are the last line of defence against mechanical damage, so a
+pressed switch is a fault in every mode. **The one exception: during a homing
+run, the switch the current phase is seeking or clearing.** Reaching it is the
+point of the phase, and clearing it means moving off it while it is still
+pressed.
+
+| Situation | Pressed switch |
+|---|---|
+| FREE | Fault at once; clears once released for 20 ms (`LIMIT_RELEASE_DEBOUNCE_US`). Not latched: it follows the switch |
+| Armed | Fault, latched while armed; it disarms the gimbal, then the FREE rule applies, so it stays active while still pressed |
+| Homing, `SEEK_LOWER` / `CLEAR_LOWER` | Lower allowed (the exception); upper is a fault |
+| Homing, `SEEK_UPPER` / `CLEAR_UPPER` | Upper allowed (the exception); lower is a fault |
+| Homing, `SEEK_MIDDLE` / `DONE` / `IDLE` / `FAILED` | Either is a fault (no switch is expected) |
+| Both pressed | Always a fault |
+
+- **A press is acted on immediately in every mode:** the drive is cut in the
+  same control cycle. Only the clearing in FREE waits, so a switch bouncing as
+  it opens doesn't flicker the fault.
+- **`GIMBAL_HOME` and `GIMBAL_ARM` are refused while any fault is active,** so
+  neither can start on a switch. Move the axis off by hand first. Every homing
+  run therefore starts mid-travel. If the motor or encoder direction is
+  reversed, the first seek runs to the *upper* switch, which faults and stops
+  it, rather than driving further into a stop it started on.
+- **In FREE the limit faults show the switch states directly,** which is a
+  quick bench check: press each switch and watch its fault come and go. While
+  homing or armed they show only switches that are faults by the table above.
+
+Implemented in `controls/limit_module.c` (rules documented in
+`limit_module.h`); unit tested by `test_limit_module`.
 
 ## Stopping the motors
 
@@ -135,9 +167,10 @@ It is also refused (`HOMING_ACTIVE`) while homing. Every axis that is present
 its limits set and must be within them; an axis that is not present stays
 `FREE` and is ignored.
 
-Limit faults clear once disarmed, so arming while still on a switch succeeds
-and then faults and disarms again. An encoder fault blocks arming for as long
-as the encoder keeps failing.
+A pressed limit switch is an active fault (see [Limit switches](#limit-switches)),
+so arming is refused while the axis is on a switch, including just after a
+limit fault has disarmed it. An encoder fault blocks arming for as long as
+the encoder keeps failing.
 
 Soft limits are only set by a successful homing run. A continuous axis (full
 slip ring) gets `GIMBAL_360_ROM` limits, which count as set.
@@ -158,7 +191,7 @@ to `HOMING`.
 | `CLEAR_UPPER` | Trapezoidal, towards the middle | Upper switch released for 20 ms | Lower |
 | `SEEK_MIDDLE` | Trapezoidal to the middle, then holds it | Every homing axis has been within 3.5 deg of its middle for 500 ms at the same time | Either |
 | `DONE` | Holds the middle (drive on) | The gimbal goes `FREE` (immediately after) | Either |
-| `FAILED` | Drive off | Next run | None |
+| `FAILED` | Drive off | Next run | Either |
 
 - **Fixed speed** is reached with limited acceleration (the rising ramp of a
   trapezoid), and the target never leads the axis by more than 10 deg, so a
@@ -168,10 +201,10 @@ to `HOMING`.
   switch is pulled back. Then it moves off. Unexpected switches (faults) and
   failed runs turn the drive off instead: a fault can mean the direction is
   wrong, and holding would then push further.
-- **Starting on a switch:** a run starts in `SEEK_LOWER`, so resting on the
-  lower switch just records it as the lower limit. Resting on the upper switch
-  is a limit fault: move the axis off it by hand. Both switches at once always
-  faults.
+- **Starting on a switch is refused,** and the "Switch that faults" column
+  above is the homing part of the full rules in
+  [Limit switches](#limit-switches). Move the axis off a switch by hand before
+  homing.
 - **Continuous axes:** turning more than 370 deg while seeking lower means there
   are no switches. The axis ramps to a stop, holds there, and finishes with
   `GIMBAL_360_ROM` limits.
@@ -397,8 +430,9 @@ successful homing run first.
    `GIMBAL_READ` shows the limits.
 10. Home with the motor or switch leads swapped. The opposite switch faults
     and the gimbal goes `FREE`.
-11. Home while resting on the lower switch: it is recorded, no fault. Home
-    while resting on the upper switch: limit fault, gimbal goes `FREE`.
+11. In FREE, press each switch by hand: its limit fault is active while
+    pressed and clears about 20 ms after release. Home while resting on either
+    switch: refused with `FAULTS_ACTIVE`.
 12. Home with the axis held still. After 30 s, `FAILED` and `PAN_HOMING_FAILED`.
 
 ## Adding a warning or fault

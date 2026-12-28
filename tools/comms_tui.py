@@ -217,9 +217,11 @@ class CommsTUI:
                                 timeout=0.05, write_timeout=WRITE_TIMEOUT_S)
             ser.dtr = True  # The firmware only counts the link as up with DTR set
             ser.rts = True
-            # The firmware drops frames while the port is closed, so data starts
-            # cleanly from here. A partial frame would only count as a CRC error
-            ser.reset_input_buffer()
+            # No reset_input_buffer() here: opening the port raises DTR, and the
+            # firmware answers within ~10 ms with a fault report carrying what
+            # was raised while nobody was connected (COMMS_LINK_LOST etc.). It is
+            # only sent once, so clearing the buffer would lose it. The firmware
+            # drops frames while the port is closed, so data starts cleanly anyway
         except (serial.SerialException, OSError, ValueError) as e:
             # Opened but not configured: close it, or this program keeps the
             # port and every later attempt is refused

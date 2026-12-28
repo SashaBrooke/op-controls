@@ -117,6 +117,21 @@ def test_choosing_one_of_several_connects_to_that_one(usb, start_tui):
     assert other.received_actions()[:1] == ["GIMBAL_READ"]
 
 
+def test_the_report_sent_the_moment_the_port_opens_is_kept(usb, start_tui):
+    # The firmware sends what was raised while nobody was connected as soon as
+    # DTR rises, and only once: the TUI must not discard it
+    board = usb.plug("COM5", "AAAA1111")
+    report = pb.FaultReport(raised_faults=1 << pb.COMMS_LINK_LOST,
+                            raised_warnings=1 << pb.COMMS_LINK_DOWN)
+    board.on_open = comms_tui.frame_packet(pb.IntcommPacket(stream=pb.Stream(fault_report=report)))
+
+    tui = start_tui()
+    assert wait_for(listed(tui, 1))
+    choose(tui, "AAAA1111")
+    assert wait_for(lambda: "raised COMMS_LINK_LOST" in tui.latest_health)
+    assert "raised COMMS_LINK_DOWN" in tui.latest_health
+
+
 def test_frames_from_the_board_are_handled(usb, start_tui):
     tui, board = connect(usb, start_tui)
     status = pb.IntcommPacket(stream=pb.Stream(gimbal_status=pb.GimbalStatus(mode=pb.HOMING)))

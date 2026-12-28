@@ -63,7 +63,7 @@ Run before every bench session, on the commit being flashed:
 | `test_command`, `test_command_dual` | Every command's validation and ack code: arm, free, home, setpoint (range, wrap at 360, limits, velocity), PID and Kv, motion params, save, revert, config read (saved and active), gimbal read (limits in degrees, continuous, stream flags), stream settings, tilt rejected when absent and accepted when present |
 | `test_gimbal_state` | Boot defaults: FREE, limits unset, pan present, tilt absent |
 | `test_gimbal_homing`, `test_gimbal_homing_dual` | Homing start rules, limits applied only when every axis is done and all together, any failure sets no limits, stale run events ignored, continuous result |
-| `test_homing_module` | Phase order, switch trip stops at once and holds, limits across encoder zero, accel-limited seek, lead clamp, continuous detection, timeout, stuck switch, switches too close, missing upper switch, starting on the lower switch, all axes settled together before DONE, hold after DONE, abort, faults, restarts, tuned speeds |
+| `test_homing_module` | Phase order, switch trip stops at once and holds, limits across encoder zero, accel-limited seek, lead clamp, continuous detection, timeout, stuck switch, switches too close, missing upper switch, all axes settled together before DONE, hold after DONE, abort, faults, restarts, tuned speeds |
 | `test_limit_module` | Every limit-fault rule: armed, each homing phase, both switches at once, FREE clears the latch, events resent until queued |
 | `test_motion_profile`, `test_motion_module` | No overshoot, accel and speed limits, tracking a moving target, stale target hold after 250 ms, stopping at soft limits, limits across encoder zero, continuous shortest path, invalid params never drive |
 | `test_pid`, `test_rotary_utils` | PID terms and clamping, no derivative kick after reset or across zero, feedforward, shortest-path and wrap-around limit maths |
@@ -108,7 +108,7 @@ The order matters:
 | **0** | Nothing (PC only) | 1, 1.1, and `uv run pytest` in `tools/` | All passing. Flash the current firmware |
 | **1** | Board on USB only | 2, 2A, 3, 8 (save, revert, persistence), 9, 10, 4.3 | `PAN_ENCODER_FAIL` is active throughout (no encoder): this is correct, and `1` and `H` answer `FAULTS_ACTIVE` (4.1.1) |
 | **2** | + Encoder (magnet on the shaft, or a loose magnet) | 4.1.1, 4.1.2. Turn the magnet by hand and watch the axis stream angle | Fault clears. Angle follows the magnet smoothly across 0/360. Note which way of turning increases the angle |
-| **3** | + Both limit switches. Motor driver not connected | 5.1 (homing by hand), 5.3.1, 5.3.2, 5.6. After a hand homing run: 6.1 to 6.6, 4.1.3, 4.2 (scope GPIO 6) | Switches recognised in the right phases, angle decreases towards the lower switch. Arming works with no motor. Watchdog tests show PWM forced to 0 on GPIO 6 |
+| **3** | + Both limit switches. Motor driver not connected | Press each switch in FREE (fault while pressed, clears on release), 5.1 (homing by hand), 5.3.1, 5.3.2, 5.6. After a hand homing run: 6.1 to 6.6, 4.1.3, 4.2 (scope GPIO 6) | Switches recognised in the right phases, angle decreases towards the lower switch. Arming works with no motor. Watchdog tests show PWM forced to 0 on GPIO 6 |
 | **4** | + Motor driver logic (PWM GPIO 6, DIR GPIO 8). **Motor supply off** | Hand-home (5.1), arm, set PID gains (`8`), send setpoints above and below the current angle (`6`). Scope GPIO 6 and 8 | Target above the angle: positive output, DIR low (CW). Below: DIR high. PWM grows with the error and never exceeds the output limit. FREE: PWM 0 |
 | **5** | + Motor supply, motor **unloaded** (decoupled from the mechanism if possible) | Set modest gains first, and slow homing (`M homing_vel=15`). Then 5.2 (5.2.1 is the direction check), 5.3 to 5.5, 6, 7.1, 3.2 | Hand on the motor power switch. 5.2.1: moves towards the lower switch. If it moves the other way it faults at the upper switch: cut power, then swap the motor leads (or flip the encoder direction) and repeat stage 5 |
 | **6** | Full mechanism and load | 5.2 again, 7 (including the tracking script), 7.3 (Kv), 9.5, 4.2.4. Re-tune gains and motion limits for the load | Homing finishes inside 30 s. Settle within 3.5 deg for 500 ms (loosen tuning if it can't settle). Save the final gains (`5`) |
@@ -208,6 +208,9 @@ interrupt, the hardware watchdog and the PWM cut only exist on hardware.
 ## 5. Homing
 
 **Before homing**: set PID gains that hold position (`8`) and save them (`5`).
+Start every run with the axis off both switches: a pressed switch is a fault
+in every mode, so `H` is refused on a switch. The one exception is the switch a
+run is seeking or clearing (rules: [safety.md, Limit switches](safety.md#limit-switches)).
 Gains of 0 mean the motor never moves, and homing times out.
 
 ### 5.1 Switch wiring and encoder direction, motor power OFF [M]
@@ -255,8 +258,8 @@ Start with the axis somewhere in the middle of its travel, off both switches.
 
 | # | Step | Expected |
 |---|---|---|
-| 5.3.1 | Rest the axis on the **lower** switch, `H` | No fault. It backs off and completes. The lower switch angle matches where it started |
-| 5.3.2 | Rest the axis on the **upper** switch, `H` | `PAN_UPPER_LIMIT` fault at once, gimbal FREE, no motion |
+| 5.3.1 | Rest the axis on the **lower** switch, `H` | `FAULTS_ACTIVE` (the switch is a fault while FREE). No motion. Move it off by hand: the fault clears, and `H` is accepted |
+| 5.3.2 | Rest the axis on the **upper** switch, `H` | `FAULTS_ACTIVE` (`PAN_UPPER_LIMIT` already active while FREE). No motion |
 | 5.3.3 | `H`, then `H` again mid-run | Second one: `HOMING_ACTIVE`. Run carries on |
 | 5.3.4 | `H`, then `1` mid-run | `HOMING_ACTIVE`. Run carries on |
 | 5.3.5 | `H`, then `2` mid-run | Motor stops, mode FREE, phase `IDLE`. No warning |
@@ -303,7 +306,7 @@ Home first (5.2).
 | 6.2 | Move it back inside, `1` | `OK`. Holds its current position with no jump | [U] + [M] |
 | 6.3 | `6` with an angle outside the soft limits | `OUT_OF_LIMITS`, no motion | [U] |
 | 6.4 | `6` with `361` or `-1` | `INVALID_DATA` | [U] |
-| 6.5 | While armed, press a limit switch by hand | Motor stops at once, gimbal FREE, limit fault reported. Clears in FREE. Re-arming works | [U] + [M] |
+| 6.5 | While armed, press a limit switch by hand and hold it | Motor stops at once, gimbal FREE, limit fault reported. Stays active while held; `1` gives `FAULTS_ACTIVE`. Release: clears after about 20 ms, and re-arming works | [U] + [M] |
 | 6.6 | While armed, close the TUI | Within about 100 ms the gimbal goes FREE. On reopening, both link bits raised | [U] + [M] |
 | 6.7 | While armed, `5` | `OPERATION_FAILED` (save only in FREE) | [U] |
 

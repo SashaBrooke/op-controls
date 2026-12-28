@@ -26,13 +26,19 @@ void limit_module_init(void);
 void limit_module_fault_sent(opcomms_intcomm_Axis axis, const fault_event_t *evt);
 
 /**
- * @brief Reads the switches and raises limit faults.
+ * @brief Reads the switches and raises limit faults. A pressed switch is a
+ *        fault in every mode, except the one homing is seeking or clearing.
  *
- * Armed: either switch. Homing: the switch opposite the one being sought or
- * cleared, or either once both are known (seek middle, done). Both at once is
- * always a fault. A run starts in SEEK_LOWER, so starting on the lower switch
- * just finds it there, while starting on the upper switch faults. FREE
- * clears the latch.
+ * - FREE: any pressed switch, at once; clears once released for
+ *   LIMIT_RELEASE_DEBOUNCE_US. Not latched. It blocks arming and homing, so a
+ *   run never starts on a switch (move off it by hand first).
+ * - Armed: either switch. Latched until FREE, after which the FREE rule
+ *   applies (still a fault while pressed).
+ * - Homing: the switch opposite the one being sought or cleared, or either
+ *   when no switch is expected (seek middle, done, idle, failed). Latched.
+ * - Both at once: always.
+ *
+ * Presses are acted on immediately in every mode: only clearing waits.
  *
  * @param homing_phase The phase this cycle (homing_module_phase()).
  */

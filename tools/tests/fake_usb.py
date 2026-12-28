@@ -32,6 +32,7 @@ class FakeBoard:
         self.unstick = threading.Event()   # Lets a stuck read return, for clean-up
         self.to_host = bytearray()
         self.from_host = bytearray()
+        self.on_open = b""  # Sent the moment a host raises DTR (as the firmware's first report)
         self.cond = threading.Condition()
 
     def send(self, data: bytes):
@@ -70,6 +71,8 @@ class FakeSerial:
             raise serial.SerialException(
                 "Cannot configure port, something went wrong. Original message: "
                 "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
+        if value and not self._dtr and self.board.on_open:
+            self.board.send(self.board.on_open)  # Arrives before the host does anything else
         self._dtr = value
 
     def _check(self):

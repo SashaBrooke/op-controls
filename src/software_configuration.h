@@ -37,6 +37,9 @@
 #define HOMING_STOP_HOLD_US            200000   // Holds the angle where a switch tripped this long
 #define HOMING_RELEASE_DEBOUNCE_US     20000    // Switch released for this long counts as clear
 
+// Limit switches
+#define LIMIT_RELEASE_DEBOUNCE_US      20000    // In FREE, a limit fault clears once released this long
+
 // Armed motion defaults (degrees, seconds). Tunable per axis with MotionSetCommand
 #define MOTION_MAX_SPEED_DEG_S         350.0f
 #define MOTION_MAX_ACCEL_DEG_S2        1050.0f

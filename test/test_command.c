@@ -387,6 +387,33 @@ void test_home_rejected_while_armed_or_faulted(void) {
     TEST_ASSERT_EQUAL(opcomms_intcomm_GimbalMode_FREE, gimbal.state.gimbal_mode);
 }
 
+void test_resting_on_a_limit_switch_blocks_homing_and_arming(void) {
+    // The limit module raises this while FREE whenever a switch is pressed,
+    // including the lower one: no run starts on a switch
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].lower_limit = 1000.0f;
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].upper_limit = 2000.0f;
+    gimbal.state.axes[opcomms_intcomm_Axis_PAN].position = 1500.0f;
+    fault_event_t on_switch = {
+        .source     = FAULT_SOURCE_CONTROL,
+        .axis       = opcomms_intcomm_Axis_PAN,
+        .fault_mask = fault_bit_mask(opcomms_intcomm_FaultBit_PAN_LOWER_LIMIT),
+    };
+    health_monitor_record(&on_switch);
+
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_FAULTS_ACTIVE,
+                      dispatch_action(opcomms_intcomm_SystemAction_GIMBAL_HOME).code);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_FAULTS_ACTIVE,
+                      dispatch_action(opcomms_intcomm_SystemAction_GIMBAL_ARM).code);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_GimbalMode_FREE, gimbal.state.gimbal_mode);
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, gimbal.state.axes[opcomms_intcomm_Axis_PAN].lower_limit);  // Limits kept
+
+    // Moved off the switch: both allowed again
+    on_switch.fault_mask = 0U;
+    health_monitor_record(&on_switch);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_OK,
+                      dispatch_action(opcomms_intcomm_SystemAction_GIMBAL_HOME).code);
+}
+
 void test_gimbal_read_reports_homing_results(void) {
     gimbal.state.axes[opcomms_intcomm_Axis_PAN].homing_phase = opcomms_intcomm_HomingPhase_DONE;
     gimbal.state.axes[opcomms_intcomm_Axis_PAN].lower_hw_limit = 0.0f;       // 0 deg
@@ -720,6 +747,7 @@ int main(void) {
     RUN_TEST(test_stream_command_validation_and_toggles);
     RUN_TEST(test_home_starts_a_run_from_free);
     RUN_TEST(test_home_rejected_while_armed_or_faulted);
+    RUN_TEST(test_resting_on_a_limit_switch_blocks_homing_and_arming);
     RUN_TEST(test_gimbal_read_reports_homing_results);
     RUN_TEST(test_arm_allowed_with_continuous_limits);
     RUN_TEST(test_status_stream_toggle);

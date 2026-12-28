@@ -3,10 +3,13 @@
 
 #include "controls/limit_module.h"
 #include "hardware_configuration.h"
+#include "software_configuration.h"
 
 typedef struct {
-    bool     fault_latched;
+    bool     fault_latched;       /**< Armed or homing: held until FREE */
     uint32_t latched_fault_mask;
+    uint32_t free_fault_mask;     /**< FREE: switches pressed, until released for a while */
+    uint64_t released_since_us[2]; /**< [lower, upper]: when each was seen released (0 = pressed) */
     uint32_t sent_fault_mask;
     uint32_t unsent_raised;
 } limit_axis_state_t;
@@ -59,12 +62,37 @@ static uint32_t homing_forbidden_mask(opcomms_intcomm_HomingPhase phase,
         case opcomms_intcomm_HomingPhase_SEEK_UPPER:
         case opcomms_intcomm_HomingPhase_CLEAR_UPPER:
             return lower_bit;
-        case opcomms_intcomm_HomingPhase_SEEK_MIDDLE:
-        case opcomms_intcomm_HomingPhase_DONE:
-            return lower_bit | upper_bit;
         default:
-            return 0U;  // Not driving (IDLE, FAILED)
+            // Seeking the middle, done, or not driving (IDLE, FAILED): no switch
+            // is expected, so either is a fault, as in FREE
+            return lower_bit | upper_bit;
     }
+}
+
+/*
+ * FREE: a pressed switch is a fault at once (it blocks arming and homing),
+ * and clears only once released for LIMIT_RELEASE_DEBOUNCE_US, so a switch
+ * bouncing as it opens doesn't flicker the fault on and off.
+ */
+static uint32_t free_fault_mask(limit_axis_state_t *st, opcomms_intcomm_Axis axis,
+                                bool at_lower, bool at_upper, uint64_t now_us) {
+    const uint32_t bits[2] = { axis_lower_bit(axis), axis_upper_bit(axis) };
+    const bool pressed[2] = { at_lower, at_upper };
+
+    for (int i = 0; i < 2; i++) {
+        if (pressed[i]) {
+            st->free_fault_mask |= bits[i];
+            st->released_since_us[i] = 0;
+        } else if (st->free_fault_mask & bits[i]) {
+            if (st->released_since_us[i] == 0) {
+                st->released_since_us[i] = now_us;
+            } else if (now_us - st->released_since_us[i] >= LIMIT_RELEASE_DEBOUNCE_US) {
+                st->free_fault_mask &= ~bits[i];
+                st->released_since_us[i] = 0;
+            }
+        }
+    }
+    return st->free_fault_mask;
 }
 
 static uint32_t detect_new_limit_fault_mask(
@@ -96,12 +124,7 @@ static uint32_t detect_new_limit_fault_mask(
 
 void limit_module_init(void) {
     for (size_t i = 0; i < _opcomms_intcomm_Axis_ARRAYSIZE; i++) {
-        s_limit_state[i] = (limit_axis_state_t){
-            .fault_latched = false,
-            .latched_fault_mask = 0U,
-            .sent_fault_mask = 0U,
-            .unsent_raised = 0U,
-        };
+        s_limit_state[i] = (limit_axis_state_t){0};
     }
 }
 
@@ -127,10 +150,15 @@ limit_status_t limit_module_step(
     limit_axis_state_t *st = &s_limit_state[axis];
     read_axis_limit_switches(axis, &status.at_lower, &status.at_upper);
 
+    uint32_t curr_fault_mask;
     if (mode == opcomms_intcomm_GimbalMode_FREE) {
+        // The latch ends here, but a switch still pressed stays a fault
         st->fault_latched = false;
         st->latched_fault_mask = 0U;
+        curr_fault_mask = free_fault_mask(st, axis, status.at_lower, status.at_upper, now_us);
     } else {
+        st->free_fault_mask = 0U;
+        st->released_since_us[0] = st->released_since_us[1] = 0;
         uint32_t triggered = detect_new_limit_fault_mask(
             axis, mode, homing_phase, status.at_lower, status.at_upper
         );
@@ -138,9 +166,8 @@ limit_status_t limit_module_step(
             st->fault_latched = true;
             st->latched_fault_mask |= triggered;
         }
+        curr_fault_mask = st->fault_latched ? st->latched_fault_mask : 0U;
     }
-
-    uint32_t curr_fault_mask = st->fault_latched ? st->latched_fault_mask : 0U;
 
     status.fault_latched = st->fault_latched;
     status.fault_mask = curr_fault_mask;
