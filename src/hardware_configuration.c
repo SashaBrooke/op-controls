@@ -67,10 +67,12 @@ void setup_gpio() {
     setup_limit_switch(TILT_UPPER_LIMIT_PIN);
 #endif
 
+    setup_debug_pin(ERROR_DEBUG_PIN);
+    setup_debug_pin(FAULT_DEBUG_PIN);
     setup_debug_pin(CONTROLS_DEBUG_PIN);
-    setup_debug_pin(USB_DEBUG_PIN);
+    setup_debug_pin(USB_MNT_DEBUG_PIN);
+    setup_debug_pin(USB_LINK_DEBUG_PIN);
     setup_debug_pin(COMMS_DEBUG_PIN);
-    setup_debug_pin(ERROR_PIN);
 }
 
 /* Zero all motor PWM */

@@ -49,16 +49,50 @@ class FakeBoard:
 
 
 class FakeSerial:
-    """Stands in for serial.Serial on a FakeBoard."""
+    """
+    Stands in for serial.Serial, including what pyserial does inside open():
+    it raises DTR (if set, the default) while configuring the port, then
+    clears its receive buffer. So anything the board sends the moment DTR
+    rises is lost, unless DTR is only raised after open().
+    """
 
-    def __init__(self, board, timeout, fail_configure=False):
-        self.board = board
-        self.timeout = timeout
-        self.fail_configure = fail_configure
+    def __init__(self, usb):
+        self.usb = usb
+        self.port = None
+        self.baudrate = 115200
+        self.timeout = None
+        self.write_timeout = None
+        self.board = None
+        self.is_open = False
+        self.fail_configure = False
         self.closed = False
         self.closed_by = None  # The thread that closed it
-        self._dtr = False
-        self.rts = False
+        self._dtr = True       # pyserial's default
+        self.rts = True
+
+    def open(self):
+        usb = self.usb
+        usb.open_calls.append((self.port, time.monotonic()))
+        if self.port in usb.hang_open:  # The OS not answering for a while (seen on Windows)
+            usb.release_open.wait()     # Then carries on as normal
+        if self.port in usb.busy:       # As Windows reports it
+            raise serial.SerialException(
+                f"could not open port '{self.port}': PermissionError(13, 'Access is denied.', None, 5)")
+        if self.port not in usb.boards:
+            raise serial.SerialException(
+                f"could not open port '{self.port}': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2)")
+        self.board = usb.boards[self.port]
+        self.fail_configure = self.port in usb.fail_configure
+        self.is_open = True
+        usb.opened.append(self)
+        if self._dtr:
+            self._dtr_rose()                 # Raised while configuring...
+        with self.board.cond:
+            self.board.to_host.clear()       # ...then the receive buffer is cleared
+
+    def _dtr_rose(self):
+        if self.board.on_open:
+            self.board.send(self.board.on_open)  # The firmware's first report
 
     @property
     def dtr(self):
@@ -66,13 +100,14 @@ class FakeSerial:
 
     @dtr.setter
     def dtr(self, value):
-        # A device still being torn down (or set up) by Windows: opens, then fails
-        if self.fail_configure:
-            raise serial.SerialException(
-                "Cannot configure port, something went wrong. Original message: "
-                "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
-        if value and not self._dtr and self.board.on_open:
-            self.board.send(self.board.on_open)  # Arrives before the host does anything else
+        if self.is_open:
+            # A device still being torn down (or set up) by Windows: opens, then fails
+            if self.fail_configure:
+                raise serial.SerialException(
+                    "Cannot configure port, something went wrong. Original message: "
+                    "PermissionError(13, 'A device attached to the system is not functioning.', None, 31)")
+            if value and not self._dtr:
+                self._dtr_rose()
         self._dtr = value
 
     def _check(self):
@@ -105,6 +140,7 @@ class FakeSerial:
     def close(self):
         self.closed = True
         self.closed_by = threading.current_thread()
+        self.is_open = False
 
 
 class FakeUsb:
@@ -134,18 +170,12 @@ class FakeUsb:
         return [SimpleNamespace(device=b.port, serial_number=b.serial_number, vid=b.vid, pid=b.pid)
                 for b in self.boards.values()]
 
-    def open(self, port, baud=115200, timeout=None, write_timeout=None):
-        self.open_calls.append((port, time.monotonic()))
-        if port in self.hang_open:  # The OS not answering for a while (seen on Windows)
-            self.release_open.wait()  # Then carries on as normal
-        if port in self.busy:  # As Windows reports it
-            raise serial.SerialException(
-                f"could not open port '{port}': PermissionError(13, 'Access is denied.', None, 5)")
-        if port not in self.boards:
-            raise serial.SerialException(
-                f"could not open port '{port}': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2)")
-        ser = FakeSerial(self.boards[port], timeout or 0.05, fail_configure=port in self.fail_configure)
-        self.opened.append(ser)
+    def Serial(self, port=None, baudrate=115200, timeout=None, write_timeout=None):
+        """serial.Serial: opens straight away if given a port, as pyserial does."""
+        ser = FakeSerial(self)
+        ser.port, ser.baudrate, ser.timeout, ser.write_timeout = port, baudrate, timeout, write_timeout
+        if port is not None:
+            ser.open()
         return ser
 
 

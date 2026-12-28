@@ -42,11 +42,13 @@
 #error "Tilt pins are not assigned: define the TILT_* pins in hardware_configuration.h"
 #endif
 
-// Debug hardware
-#define CONTROLS_DEBUG_PIN       18
-#define USB_DEBUG_PIN            19
-#define COMMS_DEBUG_PIN          20
-#define ERROR_PIN                21
+// Debug outputs (all driven low at boot)
+#define ERROR_DEBUG_PIN          16  // High after a stack overflow: stays high if core 0 hung, a ~100 ms pulse then reboot if core 1
+#define FAULT_DEBUG_PIN          17  // High while any fault is active (health manager, updated every 10 ms)
+#define CONTROLS_DEBUG_PIN       18  // High while the control loop body runs (the sync task also pulses it each 1 ms)
+#define USB_MNT_DEBUG_PIN        19  // High while the PC has the board enumerated (mounted)
+#define USB_LINK_DEBUG_PIN       20  // High while a host has the port open (DTR set): the link the firmware relies on
+#define COMMS_DEBUG_PIN          21  // High while sending to the host
 
 // PWM settings
 #define PWM_TOP_REG              100

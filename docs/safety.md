@@ -339,6 +339,11 @@ host has enumerated the device **and** has the serial port open (DTR set), so a
 closed or crashed host program counts as down, not just a pulled cable. A host
 program that opens the port without setting DTR is never seen as connected.
 
+Debug outputs show this without a host: GPIO 20 is high while the link is up
+(DTR), GPIO 19 while the board is enumerated, and GPIO 17 while any fault is
+active. So closing the TUI drops GPIO 20 at once and raises GPIO 17 about
+100 ms later (`COMMS_LINK_LOST`), even though no report can be sent.
+
 The link monitor is stepped by the health manager every 10 ms, so it keeps
 working if the comms tasks hang. Timing starts at boot, so powering up with no
 host raises `COMMS_LINK_LOST`, and the first report after a host connects shows

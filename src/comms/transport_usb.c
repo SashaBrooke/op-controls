@@ -14,11 +14,19 @@ static TaskHandle_t volatile s_rx_task = NULL;
 // TinyUSB callbacks, run from tud_task() in the comms service task
 
 void tud_mount_cb(void) {
-    gpio_put(USB_DEBUG_PIN, 1);
+    gpio_put(USB_MNT_DEBUG_PIN, 1);
 }
 
 void tud_umount_cb(void) {
-    gpio_put(USB_DEBUG_PIN, 0);
+    gpio_put(USB_MNT_DEBUG_PIN, 0);
+    gpio_put(USB_LINK_DEBUG_PIN, 0);  // No host can have the port open now
+}
+
+// The host opened or closed the port (DTR), as comms_transport_is_up() sees it
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
+    (void)itf;
+    (void)rts;
+    gpio_put(USB_LINK_DEBUG_PIN, dtr);
 }
 
 void tud_cdc_rx_cb(uint8_t itf) {

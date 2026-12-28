@@ -162,13 +162,17 @@ The manual steps confirm it with real USB, port names and drivers.
 ## 3. Control loop timing [M] (optional, needs a scope)
 
 GPIO 18 is high while the control loop body runs. The sync task also pulses
-it briefly every 1 ms, so expect both.
+it briefly every 1 ms, so expect both. The other debug outputs: GPIO 16 error
+(stack overflow), 17 any fault active, 19 USB mounted, 20 host link (DTR),
+21 sending to the host (see `hardware_configuration.h`).
 
 | # | Step | Expected |
 |---|---|---|
 | 3.1 | Scope GPIO 18 in FREE | Loop starts every 1.000 ms (1 kHz), no gaps |
 | 3.2 | Arm (after homing, section 5) and move with streams at 200 Hz and all flags on | Still 1 kHz with no gaps. Loop body well under 1 ms |
-| 3.3 | GPIO 21 (error pin) | Low at all times |
+| 3.3 | GPIO 16 (error) | Low at all times |
+| 3.4 | GPIO 19 (mounted) and 20 (link) with the TUI closed, then connected, then closed again | 19 high whenever plugged in. 20 high only while the TUI has the port open, low within moments of closing it |
+| 3.5 | GPIO 17 (fault) with the TUI closed | Goes high about 100 ms after the TUI closes (`COMMS_LINK_LOST`), even though no report can be sent. Also high while a limit switch is pressed or the encoder is unplugged |
 
 ---
 

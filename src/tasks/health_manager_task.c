@@ -9,6 +9,7 @@
 #include "tasks/control_mailbox.h"
 #include "task_context.h"
 #include "task_manager.h"
+#include "hardware_configuration.h"
 #include "controls/control_types.h"
 #include "gimbal/gimbal.h"
 #include "comms/link_monitor.h"
@@ -86,6 +87,7 @@ void health_manager_task(void *pvParameters) {
 
         check_comms_link(ctx);
         send_fault_report(ctx);
+        gpio_put(FAULT_DEBUG_PIN, health_monitor_get_active_faults() != 0U);
         health_monitor_beat();
     }
 }

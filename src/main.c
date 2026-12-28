@@ -16,7 +16,7 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
 
     taskDISABLE_INTERRUPTS();
     disable_motor_outputs();
-    gpio_put(ERROR_PIN, 1);
+    gpio_put(ERROR_DEBUG_PIN, 1);
     for (;;) {
         tight_loop_contents();
     }
