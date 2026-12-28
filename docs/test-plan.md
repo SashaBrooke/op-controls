@@ -32,7 +32,7 @@ Background for expected results: [safety.md](safety.md).
 | Key | Action | Key | Action |
 |---|---|---|---|
 | `1` | Arm | `7` | Stream settings (`on 50 pan_pid=on status=off`) |
-| `2` | Free | `8` | Set PID (`[pan\|tilt] Kp Ki Kd [Kv]`) |
+| `2` | Free | `8` | Set PID (`[pan\|tilt] kp=… ki=… kd=… tau=… kv=… int_min=… int_max=…`; only those given change) |
 | `3` | Read state (`GIMBAL_READ`) | `9` | Revert PID |
 | `4` | Read saved config | `0` | Read health |
 | `A` | Read active config | `H` | Home |
@@ -86,6 +86,35 @@ save and load, and real timing.
 | 1.1.2 | Add `#define TILT_AXIS_PRESENT 1` at the top of `hardware_configuration.h` and build firmware. Revert afterwards | Fails with `Tilt pins are not assigned` |
 
 ---
+
+## Bring-up order
+
+The sections below are grouped by feature. On new hardware, add one piece at a
+time and run only the sections that piece makes possible. Don't move on until
+a stage passes.
+
+The order matters:
+
+- **Encoder before switches:** homing and arming are refused while
+  `PAN_ENCODER_FAIL` is active.
+- **Switches before motor power:** turning the axis by hand (5.1) proves the
+  switches and the encoder direction, and sets the limits, so arming can be
+  tested with no motor. If the motor or encoder direction is then wrong at
+  stage 5, the axis runs into the opposite switch, which faults and stops it.
+  That only works if the switches are already proven.
+
+| Stage | Hardware connected | Run | Expect / notes |
+|---|---|---|---|
+| **0** | Nothing (PC only) | 1, 1.1, and `uv run pytest` in `tools/` | All passing. Flash the current firmware |
+| **1** | Board on USB only | 2, 2A, 3, 8 (save, revert, persistence), 9, 10, 4.3 | `PAN_ENCODER_FAIL` is active throughout (no encoder): this is correct, and `1` and `H` answer `FAULTS_ACTIVE` (4.1.1) |
+| **2** | + Encoder (magnet on the shaft, or a loose magnet) | 4.1.1, 4.1.2. Turn the magnet by hand and watch the axis stream angle | Fault clears. Angle follows the magnet smoothly across 0/360. Note which way of turning increases the angle |
+| **3** | + Both limit switches. Motor driver not connected | 5.1 (homing by hand), 5.3.1, 5.3.2, 5.6. After a hand homing run: 6.1 to 6.6, 4.1.3, 4.2 (scope GPIO 6) | Switches recognised in the right phases, angle decreases towards the lower switch. Arming works with no motor. Watchdog tests show PWM forced to 0 on GPIO 6 |
+| **4** | + Motor driver logic (PWM GPIO 6, DIR GPIO 8). **Motor supply off** | Hand-home (5.1), arm, set PID gains (`8`), send setpoints above and below the current angle (`6`). Scope GPIO 6 and 8 | Target above the angle: positive output, DIR low (CW). Below: DIR high. PWM grows with the error and never exceeds the output limit. FREE: PWM 0 |
+| **5** | + Motor supply, motor **unloaded** (decoupled from the mechanism if possible) | Set modest gains first, and slow homing (`M homing_vel=15`). Then 5.2 (5.2.1 is the direction check), 5.3 to 5.5, 6, 7.1, 3.2 | Hand on the motor power switch. 5.2.1: moves towards the lower switch. If it moves the other way it faults at the upper switch: cut power, then swap the motor leads (or flip the encoder direction) and repeat stage 5 |
+| **6** | Full mechanism and load | 5.2 again, 7 (including the tracking script), 7.3 (Kv), 9.5, 4.2.4. Re-tune gains and motion limits for the load | Homing finishes inside 30 s. Settle within 3.5 deg for 500 ms (loosen tuning if it can't settle). Save the final gains (`5`) |
+
+Re-run stage 1 (2, 2A) after any reflash: it only takes a few minutes and
+catches comms problems before anything moves.
 
 ## 2. Boot, USB link and acks
 
@@ -214,7 +243,7 @@ Start with the axis somewhere in the middle of its travel, off both switches.
 | # | Step | Expected |
 |---|---|---|
 | 5.2.1 | `H` | The axis moves towards the **lower** switch (angle decreasing), with a smooth start, not a jump. If it moves the other way, cut the power: it will fault at the upper switch, which is safe, but motor or encoder direction is wrong |
-| 5.2.2 | Watch the lower switch | Motor stops the moment it trips, with no run-on past the switch. It pauses about 200 ms, then backs off |
+| 5.2.2 | Watch the lower switch | Motor stops the moment it trips and is held at that angle (pulled back if it coasted past) for about 200 ms, then backs off |
 | 5.2.3 | Watch it go to the upper switch | Same behaviour at the upper switch |
 | 5.2.4 | Watch it move to the middle | Smooth trapezoidal move. It holds there (drive on) for at least 500 ms, then the gimbal goes FREE and the axis stays put |
 | 5.2.5 | Check the status log | Phases in order: `SEEK_LOWER`, `CLEAR_LOWER`, `SEEK_UPPER`, `CLEAR_UPPER`, `SEEK_MIDDLE`, `DONE`, then mode FREE |
@@ -338,7 +367,7 @@ ser.close()
 | # | Step | Expected |
 |---|---|---|
 | 7.3.1 | During 7.2.2, read the PID stream | `FF=0.00` with Kv 0. `Total` = `PID` |
-| 7.3.2 | `8` `pan <Kp> <Ki> <Kd> 0.01`, rerun 7.2.2 | `FF` is about 0.01 x velocity in counts/s. `Total` = `PID` + `FF` (clamped to the output limits). Tracking lag smaller |
+| 7.3.2 | `8` `kv=0.01`, rerun 7.2.2 | `FF` is about 0.01 x velocity in counts/s. `Total` = `PID` + `FF` (clamped to the output limits). Tracking lag smaller |
 | 7.3.3 | Set Kv back to 0 | Behaviour as in 7.3.1 |
 
 ---
@@ -375,7 +404,7 @@ ser.close()
 
 | # | Step | Expected | Cover |
 |---|---|---|---|
-| 10.1 | `6` `tilt 90`, `8` `tilt 1 0 0`, `9` `tilt`, `M` `tilt max_vel=90` | All `INVALID_DATA` | [U] |
+| 10.1 | `6` `tilt 90`, `8` `tilt kp=1`, `9` `tilt`, `M` `tilt max_vel=90` | All `INVALID_DATA` | [U] |
 | 10.2 | `3` | No tilt limits or tilt angles reported | [U] + [M] |
 | 10.3 | `0` over a minute | No `TILT_ENCODER_FAIL` ever | [M] |
 | 10.4 | Full homing run (5.2) | Pan only. Completes without waiting for tilt | [U] + [M] |

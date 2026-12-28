@@ -163,8 +163,11 @@ to `HOMING`.
 - **Fixed speed** is reached with limited acceleration (the rising ramp of a
   trapezoid), and the target never leads the axis by more than 10 deg, so a
   jam does not wind up a big jump.
-- **A switch trip turns the drive off at once** (no ramp down), for 200 ms,
-  before moving off it.
+- **A switch trip stops the axis at once** (no ramp down): it is held at the
+  angle where the switch tripped, drive on, for 200 ms, so any coast past the
+  switch is pulled back. Then it moves off. Unexpected switches (faults) and
+  failed runs turn the drive off instead: a fault can mean the direction is
+  wrong, and holding would then push further.
 - **Starting on a switch:** a run starts in `SEEK_LOWER`, so resting on the
   lower switch just records it as the lower limit. Resting on the upper switch
   is a limit fault: move the axis off it by hand. Both switches at once always

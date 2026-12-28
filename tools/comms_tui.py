@@ -14,6 +14,8 @@ from serial.tools import list_ports
 
 import intcomm_pb2 as pb
 from discovery import CONNECT, PICK, Board, Target, decide, matching_boards
+from prompts import (parse_axis_only, parse_motion_params, parse_pid_params,
+                     parse_setpoint, parse_stream_command)
 
 # --- COBS & CRC-16 Framing ---
 
@@ -90,51 +92,24 @@ def limits_text(lim) -> str:
                 f"(switches {lim.hw_lower_limit:.1f}..{lim.hw_upper_limit:.1f})")
     return "limits=unset"
 
-def split_axis(text: str):
-    """'tilt 90' -> (TILT, ['90']); no axis word means pan."""
-    parts = text.split()
-    if parts and parts[0].lower() in ("p", "pan", "t", "tilt"):
-        axis = pb.TILT if parts[0].lower().startswith("t") else pb.PAN
-        return axis, parts[1:]
-    return pb.PAN, parts
-
 def pid_text(p) -> str:
-    return f"Kp={p.kp:.3f} Ki={p.ki:.3f} Kd={p.kd:.3f} Kv={p.kv:.4f}"
+    return (f"Kp={p.kp:.3f} Ki={p.ki:.3f} Kd={p.kd:.4f} tau={p.tau:.3f} Kv={p.kv:.4f} "
+            f"out={p.out_lim_min:.0f}..{p.out_lim_max:.0f} int={p.int_lim_min:.1f}..{p.int_lim_max:.1f}")
+
 
 def motion_text(m) -> str:
     return (f"vel={m.max_vel:.1f} acc={m.max_accel:.1f} "
             f"homing vel={m.homing_vel:.1f} acc={m.homing_accel:.1f}")
 
-STREAM_FLAGS = {
-    "pan_axis": "pan_axis_stream",
-    "pan_pid": "pan_pid_stream",
-    "tilt_axis": "tilt_axis_stream",
-    "tilt_pid": "tilt_pid_stream",
-    "status": "status_stream",
-}
+def pid_command(text: str) -> pb.Command:
+    axis, params = parse_pid_params(text)
+    return pb.Command(pid_set_command=pb.PidSetCommand(axis=axis, params=params))
 
-def parse_on_off(text: str) -> bool:
-    if text.lower() in ("on", "1", "true"):
-        return True
-    if text.lower() in ("off", "0", "false"):
-        return False
-    raise ValueError(f"'{text}' is not on/off")
 
-def parse_stream_command(text: str) -> pb.StreamCommand:
-    """Only what is given is sent, so everything else stays as it is.
-    'on'/'off' = global streaming, a number = rate (Hz), flag=on|off = one stream."""
-    sc = pb.StreamCommand()
-    for token in text.split():
-        if "=" in token:
-            name, value = token.split("=", 1)
-            if name not in STREAM_FLAGS:
-                raise ValueError(f"unknown stream '{name}' (use {', '.join(STREAM_FLAGS)})")
-            setattr(sc, STREAM_FLAGS[name], parse_on_off(value))
-        elif token.isdigit():
-            sc.stream_rate_hz = int(token)
-        else:
-            sc.global_streaming = parse_on_off(token)
-    return sc
+def motion_command(text: str) -> pb.Command:
+    axis, params = parse_motion_params(text)
+    return pb.Command(motion_set_command=pb.MotionSetCommand(axis=axis, params=params))
+
 
 def bit_names(enum, mask: int) -> str:
     names = [name for name, bit in enum.items() if mask >> bit & 1]
@@ -570,16 +545,43 @@ class CommsTUI:
                         f"PID={p.output:6.2f} FF={p.feedforward:6.2f} Total={p.total_output:6.2f}"
                     )
 
+    def prompt_and_send(self, stdscr, label: str, prompt: str, build, blank_ok: bool = False):
+        """
+        Every prompt works the same way: ask, build the command from what was
+        typed, and send it. Anything not understood is logged with the reason
+        and nothing is sent. A blank entry cancels (except where blank_ok, e.g.
+        revert, where blank means pan).
+        """
+        val = self.prompt_input(stdscr, prompt + ":")
+        if not val and not blank_ok:
+            return
+        try:
+            cmd = build(val)
+        except ValueError as e:
+            self.log(f"{label}: {e} (nothing sent)")
+            return
+        self.send_command(cmd)
+
     def prompt_input(self, stdscr, prompt: str) -> str:
+        """The prompt on one line and the typing on the next, so a long prompt
+        still leaves room to type in an 80-column terminal."""
         h, w = stdscr.getmaxyx()
         curses.echo()
         curses.curs_set(1)
-        stdscr.addstr(h - 2, 0, " " * (w - 1))
-        stdscr.addstr(h - 2, 0, prompt, curses.A_BOLD)
+        for row in (h - 3, h - 2):
+            stdscr.addstr(row, 0, " " * (w - 1))
+        stdscr.addstr(h - 3, 0, prompt[:w - 1], curses.A_BOLD)
+        stdscr.addstr(h - 2, 0, "> ")
         stdscr.refresh()
-        raw = stdscr.getstr(h - 2, len(prompt), 40).decode("utf-8").strip()
-        curses.noecho()
-        curses.curs_set(0)
+        # The main loop polls keys without waiting (nodelay). The prompt must
+        # wait, or getstr returns at once and the typing is read as commands
+        stdscr.nodelay(False)
+        try:
+            raw = stdscr.getstr(h - 2, 2, max(1, w - 4)).decode("utf-8", "replace").strip()
+        finally:
+            stdscr.nodelay(True)
+            curses.noecho()
+            curses.curs_set(0)
         return raw
 
     def run(self, stdscr):
@@ -624,64 +626,36 @@ class CommsTUI:
             elif ch in (ord("h"), ord("H")):
                 self.send_command(pb.Command(system_action=pb.GIMBAL_HOME))
             elif ch in (ord("m"), ord("M")):
-                val = self.prompt_input(
-                    stdscr, "Motion [pan|tilt] name=value ... (max_vel max_accel homing_vel homing_accel): ")
-                if val:
-                    try:
-                        axis, rest = split_axis(val)
-                        params = pb.MotionParams()
-                        for item in rest:
-                            name, value = item.split("=")
-                            setattr(params, name, float(value))
-                        self.send_command(pb.Command(
-                            motion_set_command=pb.MotionSetCommand(axis=axis, params=params)))
-                    except (ValueError, AttributeError):
-                        self.log("Use e.g. 'max_vel=90 homing_vel=30' (deg/s, deg/s^2)")
+                self.prompt_and_send(
+                    stdscr, "Motion",
+                    "Motion [pan|tilt] name=value (max_vel max_accel homing_vel homing_accel)",
+                    motion_command)
             elif ch in (ord("r"), ord("R")):
-                val = self.prompt_input(stdscr, "Revert motion [pan|tilt] (blank = pan): ")
-                axis, _ = split_axis(val)
-                self.send_command(pb.Command(
-                    motion_revert_command=pb.MotionRevertCommand(axis=axis)))
+                self.prompt_and_send(
+                    stdscr, "Revert motion", "Revert motion [pan|tilt] (blank = pan)",
+                    lambda val: pb.Command(motion_revert_command=pb.MotionRevertCommand(
+                        axis=parse_axis_only(val))),
+                    blank_ok=True)
             elif ch == ord("6"):
-                val = self.prompt_input(stdscr, "Setpoint [pan|tilt] deg [deg/s] (e.g. '90' or 'tilt 45 10'): ")
-                if val:
-                    try:
-                        axis, rest = split_axis(val)
-                        sp = pb.SetpointCommand(axis=axis, setpoint=float(rest[0]))
-                        if len(rest) > 1:
-                            sp.velocity = float(rest[1])
-                        cmd = pb.Command(setpoint_command=sp)
-                        self.send_command(cmd)
-                    except (ValueError, IndexError):
-                        self.log("Invalid setpoint")
+                self.prompt_and_send(
+                    stdscr, "Setpoint", "Setpoint [pan|tilt] deg [deg/s] (e.g. '90' or 'tilt 45 10')",
+                    lambda val: pb.Command(setpoint_command=parse_setpoint(val)))
             elif ch == ord("7"):
-                val = self.prompt_input(
-                    stdscr, "Stream: on|off, Hz, and/or flag=on|off (e.g. 'on 50 pan_pid=on status=off'): ")
-                if val:
-                    try:
-                        self.send_command(pb.Command(stream_command=parse_stream_command(val)))
-                    except ValueError as e:
-                        self.log(f"Stream: {e}")
+                self.prompt_and_send(
+                    stdscr, "Streams",
+                    "Streams: on|off, Hz, and/or name=on|off (pan_axis pan_pid tilt_axis tilt_pid status)",
+                    lambda val: pb.Command(stream_command=parse_stream_command(val)))
             elif ch == ord("8"):
-                val = self.prompt_input(stdscr, "Set PID [pan|tilt] 'Kp Ki Kd [Kv]' (e.g. '2.5 0.1 0.05'): ")
-                if val:
-                    try:
-                        axis, rest = split_axis(val)
-                        gains = list(map(float, rest))
-                        if len(gains) not in (3, 4):
-                            raise ValueError
-                        params = pb.PidParams(kp=gains[0], ki=gains[1], kd=gains[2])
-                        if len(gains) == 4:
-                            params.kv = gains[3]
-                        cmd = pb.Command(pid_set_command=pb.PidSetCommand(axis=axis, params=params))
-                        self.send_command(cmd)
-                    except ValueError:
-                        self.log("Enter 3 or 4 numbers separated by spaces")
+                self.prompt_and_send(
+                    stdscr, "PID",
+                    "PID [pan|tilt] name=value (kp ki kd tau kv out_min out_max int_min int_max)",
+                    pid_command)
             elif ch == ord("9"):
-                val = self.prompt_input(stdscr, "Revert PID [pan|tilt] (blank = pan): ")
-                axis, _ = split_axis(val)
-                cmd = pb.Command(pid_revert_command=pb.PidRevertCommand(axis=axis))
-                self.send_command(cmd)
+                self.prompt_and_send(
+                    stdscr, "Revert PID", "Revert PID [pan|tilt] (blank = pan)",
+                    lambda val: pb.Command(pid_revert_command=pb.PidRevertCommand(
+                        axis=parse_axis_only(val))),
+                    blank_ok=True)
 
     def status_text(self) -> str:
         """The status line: what the link is doing, and any OS call it's stuck in."""

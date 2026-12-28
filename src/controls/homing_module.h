@@ -5,8 +5,10 @@
  * Phases: seek lower, clear lower, seek upper, clear upper, seek middle, done.
  * Seeking an unknown switch runs at a fixed speed (reached with limited
  * acceleration). Once both switches are known the axis moves to the middle on
- * a trapezoidal profile. A switch trip turns the drive off at once, rather
- * than ramping down past the switch.
+ * a trapezoidal profile. A switch trip stops it at once, rather than ramping
+ * down past the switch: the axis is held at the angle where the switch tripped
+ * (drive on) for stop_hold_us, then moves off it. A failed run turns the drive
+ * off.
  *
  * At the end each axis holds its final position (drive on) and reports
  * `ready` once settled. It only moves to DONE when every homing axis is ready
@@ -40,7 +42,7 @@ typedef struct {
     float    full_turn_margin;     /**< Travel past a full turn before calling it continuous */
     float    settle_tol;           /**< Within this of the final target counts as settled */
     uint64_t settle_time_us;       /**< Settled for this long before finishing */
-    uint64_t stop_hold_us;         /**< Drive stays off this long after a switch trips */
+    uint64_t stop_hold_us;         /**< Holds the trip angle this long after a switch trips */
     uint64_t release_debounce_us;  /**< A switch counts as released after this long */
     uint64_t timeout_us;           /**< A run that takes longer fails */
 } homing_params_t;

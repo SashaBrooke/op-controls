@@ -46,6 +46,29 @@ Linux gives it a different port name. Other boards are ignored.
 - **After reconnecting** the gimbal is FREE (losing the host disarms it), and
   the TUI reads its state and health straight away.
 
+**Prompts** (`6` setpoint, `7` streams, `8` PID, `M` motion, `9`/`R` revert)
+all follow the same rules:
+
+- An optional axis word first: `pan`/`p` or `tilt`/`t`. None means pan.
+- Settings are `name=value`, names in any case. Only the ones you give are
+  sent; everything else stays as it is on the gimbal. For example
+  `8` → `kd=0.01 tau=0.015` changes just those two.
+- Anything not understood (unknown name, not a number, `nan`, a name given
+  twice) is refused with the reason, and nothing is sent.
+- A blank entry cancels. For the revert prompts, blank means pan.
+
+| Prompt | Names |
+|---|---|
+| `7` Streams | `on`/`off`, a rate in Hz, and `pan_axis pan_pid tilt_axis tilt_pid status`=`on`/`off` |
+| `8` PID | `kp ki kd tau kv out_min out_max int_min int_max` (or the older `Kp Ki Kd [Kv]`) |
+| `M` Motion | `max_vel max_accel homing_vel homing_accel` (deg/s, deg/s^2) |
+
+Two prompts send a whole set, on purpose:
+
+- **`6` Setpoint** (`[pan|tilt] deg [deg/s]`) is a new target: leaving out the
+  velocity means a still target, not the previous velocity.
+- **`9`/`R` Revert** restore the whole saved PID or motion set for one axis.
+
 **`[D]` Disconnect / Change Board**, while connected or while trying to
 reconnect, drops the board and goes back to the connection view. It lists
 every gimbal found, including the one just dropped, and nothing reconnects

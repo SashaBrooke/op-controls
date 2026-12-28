@@ -273,6 +273,11 @@ static void handle_setpoint_cmd(const opcomms_intcomm_SetpointCommand *sp,
     gimbal_axis_set_setpoint(ax, setpoint_raw, velocity_raw);
 }
 
+/* `true` if absent, or a finite number */
+static bool finite_if_given(bool has, float value) {
+    return !has || isfinite(value);
+}
+
 /* Validate and apply new PID gains/limits to active runtime state */
 static void handle_pid_set_cmd(const opcomms_intcomm_PidSetCommand *pc,
                                gimbal_t *gimbal,
@@ -284,6 +289,18 @@ static void handle_pid_set_cmd(const opcomms_intcomm_PidSetCommand *pc,
 
     const opcomms_intcomm_PidParams *p = &pc->params;
     pid_params_t *active = &gimbal->state.axes[pc->axis].pid_params;
+
+    // Every value given must be a real number, as for setpoints and motion params
+    if (!finite_if_given(p->has_kp, p->kp) || !finite_if_given(p->has_ki, p->ki) ||
+        !finite_if_given(p->has_kd, p->kd) || !finite_if_given(p->has_tau, p->tau) ||
+        !finite_if_given(p->has_kv, p->kv) ||
+        !finite_if_given(p->has_out_lim_min, p->out_lim_min) ||
+        !finite_if_given(p->has_out_lim_max, p->out_lim_max) ||
+        !finite_if_given(p->has_int_lim_min, p->int_lim_min) ||
+        !finite_if_given(p->has_int_lim_max, p->int_lim_max)) {
+        ack->code = opcomms_intcomm_AckCode_INVALID_DATA;
+        return;
+    }
 
     if ((p->has_kp && p->kp < 0.0f) || (p->has_ki && p->ki < 0.0f) ||
         (p->has_kd && p->kd < 0.0f) || (p->has_tau && p->tau < 0.0f) ||

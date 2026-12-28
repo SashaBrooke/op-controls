@@ -260,24 +260,42 @@ void test_limits_across_the_encoder_zero(void) {
     TEST_ASSERT_FLOAT_WITHIN(2.0f, 200.0f, r->final_raw);
 }
 
-void test_switch_trip_turns_the_drive_off_at_once_then_holds(void) {
+void test_switch_trip_holds_the_trip_angle_then_moves_off(void) {
     start_homing();
     while (!at_lower()) {
         TEST_ASSERT_TRUE(step().drive_enabled);
     }
 
-    // The cycle the switch is seen: no ramp down, drive off
-    TEST_ASSERT_FALSE(step().drive_enabled);
+    // The cycle the switch is seen: no ramp down, the target is the trip angle
+    float trip_raw = wrap_rotary(sim_pos, FULL_TURN);
+    step();
     TEST_ASSERT_EQUAL(opcomms_intcomm_HomingPhase_CLEAR_LOWER, last.phase);
+    TEST_ASSERT_TRUE(last.drive_enabled);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, trip_raw, last.target_raw);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, last.velocity_raw);  // No feedforward while holding
 
-    // Stays off for the hold time
-    for (uint64_t t = DT_US; t < PARAMS.stop_hold_us; t += DT_US) {
-        TEST_ASSERT_FALSE(step().drive_enabled);
+    // It coasts further past the switch: held, so it's pulled back to the trip angle
+    sim_pos -= 20.0f;
+    for (uint64_t t = 2 * DT_US; t < PARAMS.stop_hold_us; t += DT_US) {
+        TEST_ASSERT_TRUE(step().drive_enabled);
+        TEST_ASSERT_FLOAT_WITHIN(0.01f, trip_raw, last.target_raw);
     }
-    for (int i = 0; i < 5 && !last.drive_enabled; i++) {
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, trip_raw, wrap_rotary(sim_pos, FULL_TURN));
+
+    // Then it moves off the switch (upwards)
+    for (int i = 0; i < 50; i++) {
         step();
     }
-    TEST_ASSERT_TRUE(last.drive_enabled);
+    TEST_ASSERT_TRUE(wrap_rotary(sim_pos, FULL_TURN) > trip_raw);
+}
+
+void test_a_failed_run_turns_the_drive_off(void) {
+    lower_sw = 1950.0f;
+    upper_sw = 2100.0f;  // Too close: fails at the upper switch
+    start_homing();
+    run_until_finished(30000);
+    TEST_ASSERT_EQUAL(opcomms_intcomm_HomingPhase_FAILED, last.phase);
+    TEST_ASSERT_FALSE(step().drive_enabled);
 }
 
 void test_seek_accelerates_from_rest(void) {
@@ -391,8 +409,10 @@ void test_lower_switch_but_no_upper_fails(void) {
 void test_starting_on_the_lower_switch_finds_it_there(void) {
     sim_pos = 1000.0f;
     start_homing();
-    TEST_ASSERT_FALSE(step().drive_enabled);
+    step();
     TEST_ASSERT_EQUAL(opcomms_intcomm_HomingPhase_CLEAR_LOWER, last.phase);
+    TEST_ASSERT_TRUE(last.drive_enabled);  // Holding where it found the switch
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1000.0f, last.target_raw);
 
     run_until_finished(30000);
     TEST_ASSERT_EQUAL(opcomms_intcomm_HomingPhase_DONE, last.phase);
@@ -558,7 +578,8 @@ int main(void) {
     RUN_TEST(test_knocked_off_the_middle_is_no_longer_ready);
     RUN_TEST(test_starting_on_the_lower_switch_finds_it_there);
     RUN_TEST(test_limits_across_the_encoder_zero);
-    RUN_TEST(test_switch_trip_turns_the_drive_off_at_once_then_holds);
+    RUN_TEST(test_switch_trip_holds_the_trip_angle_then_moves_off);
+    RUN_TEST(test_a_failed_run_turns_the_drive_off);
     RUN_TEST(test_seek_accelerates_from_rest);
     RUN_TEST(test_seek_target_never_leads_too_far);
     RUN_TEST(test_full_turn_without_a_switch_is_continuous);

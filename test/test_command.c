@@ -598,6 +598,27 @@ void test_kv_is_set_with_the_pid_params(void) {
     TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
 }
 
+void test_pid_values_must_be_real_numbers(void) {
+    pid_params_t before = gimbal.state.axes[opcomms_intcomm_Axis_PAN].pid_params;
+    opcomms_intcomm_Command cmd = opcomms_intcomm_Command_init_zero;
+    cmd.which_cmd = opcomms_intcomm_Command_pid_set_command_tag;
+    cmd.cmd.pid_set_command.axis = opcomms_intcomm_Axis_PAN;
+    cmd.cmd.pid_set_command.has_params = true;
+
+    cmd.cmd.pid_set_command.params.has_kp = true;
+    cmd.cmd.pid_set_command.params.kp = NAN;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
+
+    cmd.cmd.pid_set_command.params.kp = 1.0f;
+    cmd.cmd.pid_set_command.params.has_out_lim_max = true;
+    cmd.cmd.pid_set_command.params.out_lim_max = INFINITY;
+    TEST_ASSERT_EQUAL(opcomms_intcomm_AckCode_INVALID_DATA, dispatch(cmd).code);
+
+    // Nothing changed by either
+    TEST_ASSERT_EQUAL_MEMORY(&before, &gimbal.state.axes[opcomms_intcomm_Axis_PAN].pid_params,
+                             sizeof(before));
+}
+
 void test_motion_params_set_save_read_and_revert(void) {
     motion_params_t *active = &gimbal.state.axes[opcomms_intcomm_Axis_PAN].motion_params;
 
@@ -706,6 +727,7 @@ int main(void) {
     RUN_TEST(test_arm_needs_every_present_axis_homed_and_in_limits);
     RUN_TEST(test_setpoint_with_velocity_is_a_new_target);
     RUN_TEST(test_kv_is_set_with_the_pid_params);
+    RUN_TEST(test_pid_values_must_be_real_numbers);
     RUN_TEST(test_motion_params_set_save_read_and_revert);
     RUN_TEST(test_active_config_read_shows_unsaved_changes);
     RUN_TEST(test_gimbal_read_reports_stream_flags);

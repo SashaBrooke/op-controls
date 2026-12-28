@@ -34,7 +34,7 @@
 #define HOMING_FULL_TURN_MARGIN_DEG    10.0f    // Seeking lower beyond 360 + this means continuous
 #define HOMING_SETTLE_TOL_DEG          3.5f     // As on main (40 counts), which was tested on hardware
 #define HOMING_SETTLE_TIME_US          500000   // Every homing axis settled together for this long before finishing
-#define HOMING_STOP_HOLD_US            200000   // Drive off this long after a switch trips
+#define HOMING_STOP_HOLD_US            200000   // Holds the angle where a switch tripped this long
 #define HOMING_RELEASE_DEBOUNCE_US     20000    // Switch released for this long counts as clear
 
 // Armed motion defaults (degrees, seconds). Tunable per axis with MotionSetCommand

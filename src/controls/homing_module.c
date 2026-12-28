@@ -25,7 +25,7 @@ typedef struct {
     float            middle_u;
     float            hit_u;          /**< Where the switch being cleared tripped */
 
-    bool             holding;        /**< Drive off after a switch trip */
+    bool             holding;        /**< Holding the trip angle after a switch trip */
     uint64_t         hold_until_us;
     bool             released;
     uint64_t         released_since_us;
@@ -103,7 +103,10 @@ static void fail(homing_axis_state_t *st) {
     motion_profile_reset(&st->profile);
 }
 
-/* Drive off at once, so the axis goes no further past the switch */
+/*
+ * Stop at once and hold the angle where the switch tripped (drive on), so the
+ * axis is pulled back rather than coasting further past the switch
+ */
 static void trip_stop(homing_axis_state_t *st, uint64_t now_us) {
     motion_profile_reset(&st->profile);
     st->hit_u = st->meas_u;
@@ -190,7 +193,8 @@ static bool run_phase(homing_axis_state_t *st, const homing_input_t *in, float *
 
     if (st->holding) {
         if (now < st->hold_until_us) {
-            return false;
+            *target_u = st->hit_u;  // Profile is reset, so no feedforward while holding
+            return true;
         }
         st->holding = false;
     }
@@ -216,7 +220,8 @@ static bool run_phase(homing_axis_state_t *st, const homing_input_t *in, float *
                 st->lower_u = st->meas_u;
                 trip_stop(st, now);
                 st->phase = opcomms_intcomm_HomingPhase_CLEAR_LOWER;
-                return false;
+                *target_u = st->hit_u;
+                return true;
             }
             if (st->start_u - st->meas_u >= st->params.full_turn + st->params.full_turn_margin) {
                 st->stopping = true;
@@ -249,7 +254,8 @@ static bool run_phase(homing_axis_state_t *st, const homing_input_t *in, float *
                 }
                 st->middle_u = st->lower_u + 0.5f * rom;
                 st->phase = opcomms_intcomm_HomingPhase_CLEAR_UPPER;
-                return false;
+                *target_u = st->hit_u;
+                return true;
             }
             if (st->meas_u - st->lower_u >= st->params.full_turn + st->params.full_turn_margin) {
                 fail(st);  // Lower switch but no upper one
